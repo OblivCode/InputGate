@@ -1,6 +1,6 @@
 """Linux input device discovery and peripheral grouping."""
 
-from .models import DeviceNode, Device
+from .models import DeviceNode, LinuxDevice
 
 # Example device block:
 # Block 1
@@ -30,7 +30,7 @@ def _getFieldFromDeviceBlock(block: str, field: str, prefix: str | None = None) 
     index += len(field) + 1
     block = block[index:]
     # Isolate the line containing the field value
-    block = block.split("\n", 1)[0]
+    block = block.split("\n", 1)[0].strip()
 
     # If prefix exists then move block up to the start of the prefix
     if prefix:
@@ -109,8 +109,9 @@ def _discoverDeviceNodes() -> list[DeviceNode]:
 
 
 
-def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[Device]:
-    """Group DeviceNode objects into Device objects based on their physical port. 
+
+def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[LinuxDevice]:
+    """Group DeviceNode objects into LinuxDevice objects based on their physical port. 
     """
 
     # Group DeviceNode objects by physical port
@@ -126,7 +127,7 @@ def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[Device]:
         grouped_nodes[port].append(node)
 
     # Create Device objects from the grouped DeviceNode objects
-    devices: list[Device] = []
+    devices: list[LinuxDevice] = []
     for port, nodes in grouped_nodes.items():
         # Find the node with the shortest name
         shortest_index = min(
@@ -136,7 +137,8 @@ def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[Device]:
         # Swap the shortest name node to the front of the list
         nodes[0], nodes[shortest_index] = nodes[shortest_index], nodes[0]
 
-        device = Device(
+
+        device = LinuxDevice(
             id=port,
             nodes=nodes
         )
@@ -145,8 +147,10 @@ def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[Device]:
     return devices
 
 # TODO: Filtering
-def getDevices() -> list[Device]:
+def getDevices() -> list[LinuxDevice]:
     """Discover input devices and group their associated event nodes."""
 
-    device_nodes = _discoverDeviceNodes()
-    return _groupDeviceNodes(device_nodes)
+    device_nodes: list[DeviceNode] = _discoverDeviceNodes()
+    devices: list[LinuxDevice] = _groupDeviceNodes(device_nodes)
+
+    return devices
