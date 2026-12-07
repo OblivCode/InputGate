@@ -1,0 +1,152 @@
+"""Linux input device discovery and peripheral grouping."""
+
+from .models import DeviceNode, Device
+
+# Example device block:
+# Block 1
+# I: Vendor=046d Product=c539
+# N: Name="Logitech Mouse"
+# P: Phys=usb-port-1/input0
+# H: Handlers=mouse0 event5
+
+def _getFieldFromDeviceBlock(block: str, field: str, prefix: str | None = None) -> str | None:
+    """Get a field from a device block.
+
+    Args:
+        block: A string representing a block of text from /proc/bus/input/devices.
+        field: The field to get (e.g. "Name", "Phys", "Handlers").
+        prefix: The prefix to look for.
+
+    Returns:
+        The value of the field, or None if not found. 
+    """
+
+    index = block.find(f"{field}=")
+    if index == -1:
+        return None
+
+    
+    # Move block up to the start of the field value
+    index += len(field) + 1
+    block = block[index:]
+    # Isolate the line containing the field value
+    block = block.split("\n", 1)[0]
+
+    # If prefix exists then move block up to the start of the prefix
+    if prefix:
+        index = block.find(prefix) 
+        if index != -1:
+            block = block[index:] 
+        else:
+            return None
+
+    if not block:
+        return None
+            
+    # Get the value of the field
+    value = None
+    # If start isn't a quote, return the value until the next whitespace or newline
+    if block[0] != "\"":
+        value = block.split(None, 1)[0]
+    # Else, return the value until the next quote
+    else:
+        value = block[1:].split("\"", 1)[0]
+    
+    return value.strip(" \"") # Strip whitespaces, quotes, and newlines from the value
+
+def _blockToDeviceNode(block: str) -> DeviceNode | None:
+    """Convert a block of text from /proc/bus/input/devices into a DeviceNode object.
+
+    Args:
+        block: A string representing a block of text from /proc/bus/input/devices.
+    
+    Returns:
+        A DeviceNode object representing the input event node described by the block.
+    """
+
+    vendor = _getFieldFromDeviceBlock(block, "Vendor")
+    product = _getFieldFromDeviceBlock(block, "Product")
+    name = _getFieldFromDeviceBlock(block, "Name")
+    physical_port = _getFieldFromDeviceBlock(block, "Phys")
+    event = _getFieldFromDeviceBlock(block, "Handlers", "event")
+
+    if not all((vendor, product, name, physical_port, event)):
+        return None
+   
+    return DeviceNode(
+        vendor=vendor,
+        product=product,
+        name=name,
+        physical_port=physical_port,
+        event=event
+    )
+
+
+
+def _discoverDeviceNodes() -> list[DeviceNode]:
+    """Discover all Linux input event nodes.
+
+    Returns:
+        A set of DeviceNode objects representing the discovered input event nodes.
+    """
+
+    # Read the input devices file and split it into device blocks
+    with open("/proc/bus/input/devices", "r") as f:
+        device_blocks = f.read().split("\n\n")
+
+    # Parse device blocks into DeviceNode objects
+    device_nodes: list[DeviceNode] = []
+    if not device_blocks:
+        return device_nodes
+
+    for i in range(len(device_blocks)):
+        block = device_blocks[i]
+        device_node = _blockToDeviceNode(block)
+        if device_node:
+            device_nodes.append(device_node)
+
+    return device_nodes
+
+
+
+def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[Device]:
+    """Group DeviceNode objects into Device objects based on their physical port. 
+    """
+
+    # Group DeviceNode objects by physical port
+    grouped_nodes: dict[str, list[DeviceNode]] = {}
+    
+    for node in device_nodes:
+        # Remove the input interface suffix (e.g. /input0) from the physical port
+        port = node.physical_port.rsplit("/input", 1)[0]
+        # Add dictionary entry if port hasn't already
+        if port not in grouped_nodes:
+            grouped_nodes[port] = []
+        # Append the node to the list of nodes for this port
+        grouped_nodes[port].append(node)
+
+    # Create Device objects from the grouped DeviceNode objects
+    devices: list[Device] = []
+    for port, nodes in grouped_nodes.items():
+        # Find the node with the shortest name
+        shortest_index = min(
+            range(len(nodes)),
+            key=lambda i: len(nodes[i].name)
+        )
+        # Swap the shortest name node to the front of the list
+        nodes[0], nodes[shortest_index] = nodes[shortest_index], nodes[0]
+
+        device = Device(
+            id=port,
+            nodes=nodes
+        )
+        devices.append(device)
+
+    return devices
+
+# TODO: Filtering
+def getDevices() -> list[Device]:
+    """Discover input devices and group their associated event nodes."""
+
+    device_nodes = _discoverDeviceNodes()
+    return _groupDeviceNodes(device_nodes)
