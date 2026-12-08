@@ -11,7 +11,23 @@ from inputgate.adapters.linux.discovery import (
     _getFieldFromDeviceBlock,
     _groupDeviceNodes,
 )
-from inputgate.models import Device
+from inputgate.models import Device, DeviceType
+
+
+@pytest.fixture(autouse=True)
+def mockUdev(monkeypatch):
+    """Keep discovery tests independent of real event devices."""
+    properties = {
+        "event5": {"ID_INPUT_MOUSE": "1"},
+        "event7": {"ID_INPUT_KEYBOARD": "1"},
+        "event9": {"ID_INPUT_KEYBOARD": "1"},
+    }
+
+    def getProperties(node, context):
+        return properties.get(node.event_name, {})
+
+    monkeypatch.setattr("inputgate.adapters.linux.classification.pyudev.Context", lambda: object())
+    monkeypatch.setattr("inputgate.adapters.linux.classification._getNodeProperties", getProperties)
 
 
 class TestFieldExtraction:
@@ -81,6 +97,8 @@ class TestDeviceGrouping:
         assert len(keyboard.nodes) == 3
         assert mouse.nodes[0] == mouseNodes[0]
         assert keyboard.nodes[0] == keyboardNodes[0]
+        assert mouse.types == frozenset({DeviceType.MOUSE})
+        assert keyboard.types == frozenset({DeviceType.KEYBOARD})
         assert mouse.name == "Logitech Mouse"
         assert keyboard.name == "USB Keyboard"
         assert set(mouse.nodes) == set(mouseNodes)
@@ -99,8 +117,8 @@ class TestLinuxDiscovery:
             discovery = LinuxDiscovery()
 
             expected = [
-                Device(id="usb-port-1", name="Logitech Mouse"),
-                Device(id="usb-port-2", name="USB Keyboard"),
+                Device(id="usb-port-1", name="Logitech Mouse", types=frozenset({DeviceType.MOUSE})),
+                Device(id="usb-port-2", name="USB Keyboard", types=frozenset({DeviceType.KEYBOARD})),
             ]
             assert discovery.getDevices() == expected
             assert discovery.getDevices() == expected
@@ -124,7 +142,7 @@ class TestLinuxDiscovery:
 
             assert discovery.getNativeDevice("usb-port-1") is None
             assert discovery.getDevices() == [
-                Device(id="usb-port-2", name="USB Keyboard")
+                Device(id="usb-port-2", name="USB Keyboard", types=frozenset({DeviceType.KEYBOARD}))
             ]
 
             discovery.refreshDevices()
@@ -133,10 +151,10 @@ class TestLinuxDiscovery:
             assert scan.call_count == 3
 
     def testDiscoveryPipeline(self, deviceBlocks):
-        # Mock only the OS file; exercise parsing, grouping and model conversion.
+        # Mock OS data sources; exercise parsing, grouping and model conversion.
         with patch("builtins.open", mock_open(read_data=deviceBlocks)):
             discovery = LinuxDiscovery()
             assert discovery.getDevices() == [
-                Device(id="usb-port-1", name="Logitech Mouse"),
-                Device(id="usb-port-2", name="USB Keyboard"),
+                Device(id="usb-port-1", name="Logitech Mouse", types=frozenset({DeviceType.MOUSE})),
+                Device(id="usb-port-2", name="USB Keyboard", types=frozenset({DeviceType.KEYBOARD})),
             ]

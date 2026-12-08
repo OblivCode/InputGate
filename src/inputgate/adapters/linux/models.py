@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from ...models import DeviceType
+
 
 @dataclass(frozen=True)
 class DeviceNode:
@@ -30,6 +32,9 @@ class LinuxDevice:
     # The representative node (shortest name) is placed first.
     # e.g. Logitech Mouse, Logitech Mouse Consumer Control
     nodes: list[DeviceNode]
+
+    # Combined input types of the associated nodes.
+    types: frozenset[DeviceType] = frozenset()
 
     @property
     def name(self) -> str:

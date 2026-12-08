@@ -4,6 +4,7 @@ import logging
 
 from ...models import Device
 from .models import DeviceNode, LinuxDevice
+from .classification import classifyDevice
 
 logger = logging.getLogger(__name__)
 
@@ -161,10 +162,12 @@ def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[LinuxDevice]:
 
         device = LinuxDevice(
             id=port,
-            nodes=nodes
+            nodes=nodes,
+            types=classifyDevice(nodes)
         )
         devices.append(device)
         logger.debug("Grouped device: %s (%s)", device.name, device.id)
+        logger.debug("Device types: %s", device.types)
         for node in device.nodes:
             logger.debug("  %s: %s", node.event_name, node.name)
 
@@ -194,6 +197,6 @@ class LinuxDiscovery:
         """Return shared models from the current registry without rescanning."""
 
         return [
-            Device(id=device.id, name=device.name)
+            Device(id=device.id, name=device.name, types=device.types)
             for device in self._devices.values()
         ]
