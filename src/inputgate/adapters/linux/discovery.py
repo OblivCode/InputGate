@@ -1,7 +1,11 @@
 """Linux input device discovery and peripheral grouping."""
 
+import logging
+
 from ...models import Device
 from .models import DeviceNode, LinuxDevice
+
+logger = logging.getLogger(__name__)
 
 # Example device block:
 # Block 1
@@ -100,12 +104,28 @@ def _discoverDeviceNodes() -> list[DeviceNode]:
     if not device_blocks:
         return device_nodes
 
-    for i in range(len(device_blocks)):
-        block = device_blocks[i]
+    for block in device_blocks:
+        if not block.strip():
+            continue
+
+        if logger.isEnabledFor(logging.DEBUG):
+            # Uniq can contain a hardware serial number; omit it from logs.
+            diagnostic_lines = []
+            for line in block.splitlines():
+                if line.startswith("U:"):
+                    diagnostic_lines.append("U: Uniq=<redacted>")
+                else:
+                    diagnostic_lines.append(line)
+            logger.debug("Raw device block:\n%s", "\n".join(diagnostic_lines))
+
         device_node = _blockToDeviceNode(block)
         if device_node:
             device_nodes.append(device_node)
+            logger.debug("Parsed node: %s", device_node)
+        else:
+            logger.debug("Skipped block with missing required fields")
 
+    logger.info("Discovered %d input nodes", len(device_nodes))
     return device_nodes
 
 
@@ -144,6 +164,9 @@ def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[LinuxDevice]:
             nodes=nodes
         )
         devices.append(device)
+        logger.debug("Grouped device: %s (%s)", device.name, device.id)
+        for node in device.nodes:
+            logger.debug("  %s: %s", node.event_name, node.name)
 
     return devices
 
@@ -160,6 +183,7 @@ class LinuxDiscovery:
 
         devices = _groupDeviceNodes(_discoverDeviceNodes())
         self._devices = {device.id: device for device in devices}
+        logger.info("Discovery registry contains %d devices", len(self._devices))
 
     def getNativeDevice(self, device_id: str) -> LinuxDevice | None:
         """Retrieve a native device without rescanning."""

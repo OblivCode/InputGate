@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import logging
 import os
 import platform
 import signal
@@ -14,6 +15,8 @@ from .api import Api
 from .manager import DeviceManager
 
 
+logger = logging.getLogger(__name__)
+
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 _WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -22,6 +25,7 @@ def _createManager() -> DeviceManager:
     """Initialise the backend for the current operating system."""
 
     system = platform.system()
+    logger.info("Selecting backend for %s", system)
 
     if system == "Linux":
         from .adapters.linux.discovery import LinuxDiscovery
@@ -38,6 +42,7 @@ def _createManager() -> DeviceManager:
 def _openWindow(url: str, api: Api):
     """Open the desktop frontend with the provided API."""
 
+    logger.info("Opening desktop window: %s", url)
     webview.create_window(
         title="InputGate",
         url=url,
@@ -66,8 +71,10 @@ def _ensureFrontendDependencies():
     vite = modules / ".bin" / "vite"
 
     if vite.is_file() and stamp.is_file() and stamp.read_text() == fingerprint:
+        logger.debug("Frontend dependencies are up to date")
         return
 
+    logger.info("Installing frontend dependencies")
     subprocess.run(["npm", "ci"], cwd=_FRONTEND_DIR, check=True)
     stamp.write_text(fingerprint)
 
@@ -107,6 +114,7 @@ def _startDev(api: Api, port: int = 5173):
     while _isPortOpen(port):
         port += 1
 
+    logger.info("Starting Vite on port %d", port)
     process = subprocess.Popen(
         ["npm", "run", "dev", "--", "--host", "127.0.0.1",
          "--port", str(port), "--strictPort"],
@@ -132,6 +140,7 @@ def _startDev(api: Api, port: int = 5173):
 
         _openWindow(f"http://127.0.0.1:{port}", api)
     finally:
+        logger.info("Stopping Vite")
         _terminateProcess(process)
 
 
@@ -157,6 +166,17 @@ def main(dev: bool = False):
         help="Launch with the Vite development server."
     )
     args = parser.parse_args()
+
+    # Configure logging before the initial device scan.
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%H:%M:%S"
+    )
+    logging.getLogger("inputgate").setLevel(
+        logging.DEBUG if args.dev else logging.WARNING
+    )
+    logger.info("Starting InputGate in %s mode", "development" if args.dev else "production")
 
     # Initialise the backend and frontend communication layer.
     manager = _createManager()

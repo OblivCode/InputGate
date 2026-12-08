@@ -1,8 +1,12 @@
+import logging
 from threading import Lock
 
 from .models import Device
 from .ports.discovery import DeviceDiscovery
 from .ports.control import DeviceControl
+
+
+logger = logging.getLogger(__name__)
 
 
 class DeviceManager:
@@ -22,6 +26,7 @@ class DeviceManager:
     def refreshDevices(self) -> None:
         """Refresh the current device registry."""
         with self._lock:
+            logger.debug("Device refresh requested")
             self._discovery.refreshDevices()
 
     def getDevices(self) -> list[Device]:
@@ -32,11 +37,13 @@ class DeviceManager:
     def setMuted(self, device_id: str, mute: bool) -> bool:
         """Set the desired mute state and return the resulting state."""
         with self._lock:
+            logger.debug("Requested mute state for %s: %s", device_id, mute)
             if mute:
                 if not any(
                     device.id == device_id
                     for device in self._discovery.getDevices()
                 ):
+                    logger.warning("Unknown device ID: %s", device_id)
                     raise ValueError(f"Unknown device ID: {device_id}")
 
                 self._control.muteDevice(device_id)
@@ -45,7 +52,9 @@ class DeviceManager:
                 self._control.unmuteDevice(device_id)
 
             # Read the resulting state, including after an unsuccessful operation.
-            return self._control.isMuted(device_id)
+            is_muted = self._control.isMuted(device_id)
+            logger.debug("Resulting mute state for %s: %s", device_id, is_muted)
+            return is_muted
 
     def isMuted(self, device_id: str) -> bool:
         """Return the current mute state of a device."""

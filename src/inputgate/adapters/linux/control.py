@@ -1,10 +1,13 @@
 """Linux input device control using exclusive event grabs."""
 
 import fcntl
+import logging
 from io import BufferedReader
 
 from .discovery import LinuxDiscovery
 
+
+logger = logging.getLogger(__name__)
 
 # Linux EVIOCGRAB ioctl request: 1 acquires a grab, 0 releases it.
 EVIOCGRAB = 0x40044590
@@ -28,6 +31,7 @@ class LinuxControl:
 
         device = self._discovery.getNativeDevice(device_id)
         if device is None or not device.nodes:
+            logger.warning("No event nodes available for %s", device_id)
             return False
 
         handles: list[BufferedReader] = []
@@ -35,6 +39,7 @@ class LinuxControl:
         try:
             for node in device.nodes:
                 # e.g. event5 -> /dev/input/event5
+                logger.debug("Acquiring grab on %s", node.event_name)
                 handle = open(f"/dev/input/{node.event_name}", "rb")
 
                 try:
@@ -44,12 +49,14 @@ class LinuxControl:
                     raise
 
                 handles.append(handle)
+                logger.debug("Acquired grab on %s", node.event_name)
 
             self._active_grabs[device_id] = handles
+            logger.info("Muted %s (%d nodes)", device.name, len(handles))
             return True
 
         except OSError as error:
-            print(f"Failed to mute {device.name}: {error}")
+            logger.error("Failed to mute %s: %s", device.name, error)
 
             # Retain acquired handles until cleanup succeeds.
             if handles:
@@ -68,17 +75,20 @@ class LinuxControl:
         for handle in handles[:]:
             try:
                 # Closing the event handle releases its exclusive grab.
+                logger.debug("Releasing grab on %s", handle.name)
                 handle.close()
             except OSError as error:
-                print(f"Failed to release {handle.name}: {error}")
+                logger.error("Failed to release %s: %s", handle.name, error)
 
             if handle.closed:
                 handles.remove(handle)
 
         if handles:
+            logger.warning("%d grabs remain for %s", len(handles), device_id)
             return False
 
         del self._active_grabs[device_id]
+        logger.info("Unmuted device %s", device_id)
         return True
 
     def isMuted(self, device_id: str) -> bool:
