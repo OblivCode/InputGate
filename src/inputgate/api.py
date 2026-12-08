@@ -1,14 +1,34 @@
 from .manager import DeviceManager
 
 
-class InputGateApi:
-    """Expose device operations to the pywebview frontend."""
+class Api:
+    """Expose device operations to the frontend."""
 
     def __init__(self, manager: DeviceManager):
         self._manager = manager
 
     def getDevices(self) -> list[dict]:
-        return self._manager.getDevices()
+        """Return the current devices and their mute states."""
 
-    def toggleMute(self, device_id: str) -> bool:
-        return self._manager.toggleMute(device_id)
+        devices = self._manager.getDevices()
+        result = []
+
+        for device in devices:
+            result.append({
+                "id": device.id,
+                "name": device.name,
+                "is_muted": self._manager.isMuted(device.id)
+            })
+
+        return result
+
+    def refreshDevices(self) -> list[dict]:
+        """Refresh discovery and return the updated device list."""
+
+        self._manager.refreshDevices()
+        return self.getDevices()
+
+    def setMuted(self, device_id: str, mute: bool) -> bool:
+        """Set a device's mute state and return its resulting state."""
+
+        return self._manager.setMuted(device_id, mute)
