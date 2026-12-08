@@ -5,6 +5,7 @@ import logging
 from ...models import Device
 from .models import DeviceNode, LinuxDevice
 from .classification import classifyDevice
+from .filtering import filterDevices
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +186,9 @@ class LinuxDiscovery:
         """Scan Linux and replace the current native device registry."""
 
         devices = _groupDeviceNodes(_discoverDeviceNodes())
-        self._devices = {device.id: device for device in devices}
+        filtered_devices = filterDevices(devices)
+        self._devices = {device.id: device for device in filtered_devices}
+        logger.info("Filtered out %d devices", len(devices) - len(filtered_devices))
         logger.info("Discovery registry contains %d devices", len(self._devices))
 
     def getNativeDevice(self, device_id: str) -> LinuxDevice | None:
