@@ -1,37 +1,52 @@
 from threading import Lock
 
-from . import muter, scanner
 from .models import Device
+from .ports.discovery import DeviceDiscovery
+from .ports.control import DeviceControl
 
 
 class DeviceManager:
-    """Own the device registry and coordinate scanning and muting."""
+    """Coordinate platform-independent device discovery and control."""
 
-    def __init__(self):
-        # Maps physical-port IDs to the latest scanned devices.
-        self._devices: dict[str, Device] = {}
-        # Bridge calls run on separate threads; keep scans and toggles from overlapping.
+    def __init__(
+        self,
+        discovery: DeviceDiscovery,
+        control: DeviceControl
+    ):
+        self._discovery = discovery
+        self._control = control
+
+        # Serialise concurrent operations, e.g. a refresh and a mute request.
         self._lock = Lock()
 
-    def getDevices(self) -> list[dict]:
-        """Refresh devices and return their UI data."""
+    def refreshDevices(self) -> None:
+        """Refresh the current device registry."""
         with self._lock:
-            self._devices = {device.id: device for device in scanner.getDevices()}
-            return [
-                {"id": device.id, "name": device.name,
-                 "is_muted": muter.isMuted(device)}
-                for device in self._devices.values()
-            ]
+            self._discovery.refreshDevices()
+
+    def getDevices(self) -> list[Device]:
+        """Return the currently discovered devices without refreshing."""
+        with self._lock:
+            return self._discovery.getDevices()
 
     def toggleMute(self, device_id: str) -> bool:
-        """Toggle a known device and return its mute state."""
+        """Toggle a device and return its resulting mute state."""
         with self._lock:
-            if device_id not in self._devices:
-                raise ValueError(f"Unknown device ID: {device_id}")
-            device = self._devices[device_id]
-            if muter.isMuted(device):
-                muter.unmuteDevice(device)
+            if self._control.isMuted(device_id):
+                # Release retained grabs even if the device has disconnected.
+                self._control.unmuteDevice(device_id)
             else:
-                muter.muteDevice(device)
-            # Read the actual state, including when a grab or release fails.
-            return muter.isMuted(device)
+                devices = self._discovery.getDevices()
+
+                if not any(device.id == device_id for device in devices):
+                    raise ValueError(f"Unknown device ID: {device_id}")
+
+                self._control.muteDevice(device_id)
+
+            # Read the resulting state, including after an unsuccessful operation.
+            return self._control.isMuted(device_id)
+
+    def isMuted(self, device_id: str) -> bool:
+        """Return the current mute state of a device."""
+        with self._lock:
+            return self._control.isMuted(device_id)
