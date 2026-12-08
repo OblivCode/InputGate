@@ -18,17 +18,16 @@ interface hosted by pywebview and PySide6.
 git clone https://github.com/OblivCode/InputGate.git
 cd InputGate
 uv sync
-cd src/frontend
-npm install
-npm run build
-cd ../..
+uv run dev
 ```
 
 ## Usage
 
-Start the desktop application with the built frontend:
+Start the desktop application with the built frontend (build it first):
 
 ```bash
+npm --prefix src/frontend ci
+npm --prefix src/frontend run build
 uv run inputgate
 ```
 
@@ -65,13 +64,18 @@ constraints.
 Run with the Vite development server:
 
 ```bash
-uv run inputgate --dev
+uv run dev
 ```
 
-`startDev()` starts Vite and stops it when the window closes. `start()` loads
-`src/frontend/dist/index.html` without starting Vite. Rebuild the frontend after
-changes when using the normal launch command. These commands run from a source
-checkout; standalone distribution is not configured.
+Development mode installs frontend dependencies automatically on the first run
+and when the npm manifests change, starts Vite, and stops it when the window
+closes. Node.js and npm must be installed. The old `uv run inputgate --dev`
+command also works.
+
+Normal launch loads `src/inputgate/web/index.html` without Vite. Rebuild the
+frontend after changes when using the normal launch command. The generated
+assets are placed inside the Python package in preparation for distribution;
+package builds and publishing have not yet been validated.
 
 Frontend checks are available in `src/frontend`:
 

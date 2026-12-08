@@ -29,3 +29,6 @@ yarn-error.log*
 scratch/
 
 tests/
+
+# Generated frontend assets (included in distribution builds)
+/src/inputgate/web/

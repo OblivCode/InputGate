@@ -3,7 +3,12 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
-  // Keep built assets relative so the desktop window can load dist/index.html.
+  // Keep built assets relative for the desktop window.
   base: './',
   plugins: [react()],
+  build: {
+    // Include generated frontend assets inside the Python package.
+    outDir: '../inputgate/web',
+    emptyOutDir: true,
+  },
 })
