@@ -1,12 +1,10 @@
 .app-container {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
   padding: 2rem;
-  gap: 2rem;
+  gap: 1.5rem;
   max-width: 800px;
   margin: 0 auto;
-  width: 100%;
   box-sizing: border-box;
 }
 
@@ -14,6 +12,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 1rem;
   border-bottom: 1px solid var(--border);
   padding-bottom: 1.25rem;
 }
@@ -25,33 +24,12 @@
   color: var(--text-h);
 }
 
-.accent-control {
+.header-actions {
   display: flex;
-  align-items: center;
+  gap: 0.5rem;
 }
 
-.accent-swatch {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  padding: 0;
-  background: none;
-}
-
-.app-main {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.status-message {
-  color: var(--text);
-  font-size: 1rem;
-  text-align: left;
-}
-
+.app-main,
 .device-list {
   display: flex;
   flex-direction: column;
@@ -62,15 +40,17 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: var(--code-bg);
+  gap: 1rem;
+  background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem 1.25rem;
-  transition: border-color 0.2s;
+  transition: background 0.2s, border-color 0.2s;
 }
 
-.device-card:hover {
-  border-color: var(--accent-border);
+.device-card.muted {
+  background: var(--muted-bg);
+  border-color: var(--muted-border);
 }
 
 .device-name {
@@ -78,97 +58,75 @@
   font-size: 1.05rem;
   font-weight: 500;
   color: var(--text-h);
-  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.device-actions {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
+.device-card.muted .device-name {
+  color: var(--muted-text);
 }
 
-.status-badge {
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 3px 10px;
-  border-radius: 9999px;
-  letter-spacing: 0.03em;
-}
-
-.status-badge.active {
-  background: rgba(34, 197, 94, 0.15);
-  color: #22c55e;
-}
-
-.status-badge.muted {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
-}
-
-.btn-toggle {
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 500;
-  padding: 6px 16px;
-  border-radius: 6px;
-  cursor: pointer;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-h);
-  transition: all 0.2s;
-}
-
-.btn-toggle:hover {
-  background: var(--accent-bg);
-  border-color: var(--accent-border);
-  color: var(--accent);
-}
-
-.btn-toggle.muted {
-  border-color: rgba(239, 68, 68, 0.4);
-  background: rgba(239, 68, 68, 0.1);
-  color: #ef4444;
-}
-
-.error-dialog {
-  border: 1px solid var(--border);
-  background: var(--code-bg);
-  color: var(--text-h);
-  border-radius: 8px;
-  padding: 1.5rem;
-  max-width: 420px;
-  text-align: left;
-}
-
-.error-dialog h3 {
-  margin: 0 0 0.5rem;
-  color: #ef4444;
-  font-size: 1.1rem;
-}
-
-.error-dialog p {
-  margin: 0 0 1.25rem;
-  color: var(--text);
-  font-size: 0.9rem;
-  line-height: 1.4;
-}
-
-.error-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(2px);
-}
-
-.btn-dialog-close {
-  font-family: inherit;
+button {
+  font: inherit;
   font-size: 0.85rem;
   padding: 6px 14px;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--card-bg);
   color: var(--text-h);
   cursor: pointer;
 }
 
-.btn-dialog-close:hover {
-  border-color: var(--text-h);
+button:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--text-h);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.btn-toggle {
+  min-width: 80px;
+  flex-shrink: 0;
+}
+
+.device-card.muted .btn-toggle {
+  background: var(--muted-bg);
+}
+
+.device-card.muted .btn-toggle:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+.status-message,
+.device-summary {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.error-dialog {
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-h);
+  border-radius: 8px;
+  padding: 1.5rem;
+  max-width: 420px;
+}
+
+.error-dialog h3 {
+  margin: 0 0 0.5rem;
+}
+
+.error-dialog p {
+  margin: 0 0 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.error-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
 }

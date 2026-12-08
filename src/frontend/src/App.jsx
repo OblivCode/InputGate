@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import './App.css'
 
 const API_TIMEOUT = 5000 // 5 seconds
@@ -6,129 +6,203 @@ const API_TIMEOUT = 5000 // 5 seconds
 export function showError(message) {
   const dialog = document.getElementById('error-dialog')
   const msgEl = document.getElementById('error-dialog-message')
+
   if (dialog && msgEl) {
     msgEl.textContent = message
-    dialog.showModal()
+    if (!dialog.open) dialog.showModal()
   } else {
     console.error(message)
   }
 }
 
 const api = {
-  getDevices: async () => {
-    try {
-      return await window.pywebview.api.getDevices()
-    } catch (err) {
-      showError('Failed to get devices: ' + err)
-      return []
-    }
-  },
-  toggleMute: async (device_id) => {
-    try {
-      return await window.pywebview.api.toggleMute(device_id)
-    } catch (err) {
-      showError('Failed to toggle mute state: ' + err)
-    }
-  },
+  getDevices: () => window.pywebview.api.getDevices(),
+  refreshDevices: () => window.pywebview.api.refreshDevices(),
+  setMuted: (device_id, mute) => window.pywebview.api.setMuted(device_id, mute),
+}
+
+function getInitialTheme() {
+  try {
+    const theme = localStorage.getItem('inputgate-theme')
+    if (theme === 'light' || theme === 'dark') return theme
+  } catch {
+    // Storage may be unavailable in some webview environments.
+  }
+
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
 function App() {
   const [devices, setDevices] = useState([])
   const [loading, setLoading] = useState(true)
+  const [ready, setReady] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [theme, setTheme] = useState(getInitialTheme)
+  const pending = useRef(false)
 
-  // Function to fetch devices from backend
-  const refreshDevices = async () => {
-    const devices = await api.getDevices()
-    setDevices(devices)
-  }
-
-  // Get devices from backend on mount
   useEffect(() => {
-    const interval = setInterval(async () => {
-      if (window.pywebview?.api) {
-        clearInterval(interval)
-        clearTimeout(timeout)
-        await refreshDevices()
-        setLoading(false)
-      }
-    }, 100)
+    document.documentElement.dataset.theme = theme
 
+    try {
+      localStorage.setItem('inputgate-theme', theme)
+    } catch {
+      // Theme still works for the current session.
+    }
+  }, [theme])
+
+  // Retrieve the cached device list when the Python bridge is ready.
+  useEffect(() => {
+    let cancelled = false
+    let started = false
+
+    const connect = async () => {
+      if (started || !window.pywebview?.api) return
+      started = true
+      clearInterval(interval)
+      clearTimeout(timeout)
+
+      try {
+        const result = await api.getDevices()
+        if (!cancelled) setDevices(result)
+      } catch (error) {
+        if (!cancelled) showError('Failed to get devices: ' + error)
+      } finally {
+        if (!cancelled) {
+          setReady(true)
+          setLoading(false)
+        }
+      }
+    }
+
+    const interval = setInterval(connect, 100)
     const timeout = setTimeout(() => {
       clearInterval(interval)
-      setLoading(false)
-      showError('Failed to connect to backend API within timeout: ' + API_TIMEOUT + 'ms')
+      if (!cancelled) {
+        setLoading(false)
+        showError('Failed to connect to backend API within timeout.')
+      }
     }, API_TIMEOUT)
 
+    connect()
+
     return () => {
+      cancelled = true
       clearInterval(interval)
       clearTimeout(timeout)
     }
   }, [])
 
-  // Accent color state and handler
-  const [accentColor, setAccentColor] = useState('#ff0000')
+  const refreshDevices = async () => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
 
-  const handleColorChange = (e) => {
-    const color = e.target.value
-    setAccentColor(color)
-    document.documentElement.style.setProperty('--accent', color)
-    document.documentElement.style.setProperty('--accent-border', color)
+    try {
+      const result = await api.refreshDevices()
+      setDevices(result)
+    } catch (error) {
+      showError('Failed to refresh devices: ' + error)
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
   }
 
+  const handleMute = async (device) => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
 
+    try {
+      const mute = !device.is_muted
+      const is_muted = await api.setMuted(device.id, mute)
+
+      if (typeof is_muted !== 'boolean') {
+        throw new Error('Invalid mute state returned by backend.')
+      }
+
+      // Replace the selected device using the actual state reported by Python.
+      setDevices(previous => {
+        const updated_devices = []
+
+        for (const item of previous) {
+          if (item.id === device.id) {
+            updated_devices.push({ ...item, is_muted: is_muted })
+          } else {
+            updated_devices.push(item)
+          }
+        }
+
+        return updated_devices
+      })
+
+      if (is_muted !== mute) {
+        showError('Unable to set the requested mute state for ' + device.name)
+      }
+    } catch (error) {
+      showError('Failed to set mute state: ' + error)
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  let muted_count = 0
+  for (const device of devices) {
+    if (device.is_muted) muted_count += 1
+  }
 
   return (
     <div className="app-container">
       <dialog id="error-dialog" className="error-dialog">
         <h3>Error</h3>
         <p id="error-dialog-message"></p>
-        <button
-          type="button"
-          className="btn-dialog-close"
-          onClick={() => document.getElementById('error-dialog')?.close()}
-        >
+        <button type="button" onClick={() => document.getElementById('error-dialog')?.close()}>
           Close
         </button>
       </dialog>
 
       <header className="app-header">
         <h1>InputGate</h1>
-        <div className="accent-control" title="Choose hover accent color">
-          <input
-            type="color"
-            value={accentColor}
-            onChange={handleColorChange}
-            className="accent-swatch"
-            aria-label="Accent color"
-          />
+        <div className="header-actions">
+          <button type="button" disabled={!ready || busy} onClick={refreshDevices}>
+            Refresh
+          </button>
+          <button
+            type="button"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          >
+            {theme === 'dark' ? 'Light' : 'Dark'}
+          </button>
         </div>
       </header>
 
       <main className="app-main">
-        {loading && <p className="status-message">Scanning for devices...</p>}
-
-        {!loading && devices.length === 0 && (
+        {loading && <p className="status-message">Loading devices...</p>}
+        {!loading && ready && devices.length === 0 && (
           <p className="status-message">No input devices detected.</p>
         )}
 
         <div className="device-list">
-          {devices.map((device) => (
-            <div key={device.id} className="device-card">
+          {devices.map(device => (
+            <div key={device.id} className={`device-card ${device.is_muted ? 'muted' : ''}`}>
               <h3 className="device-name">{device.name}</h3>
-              <div className="device-actions">
-                <button
-                  type="button"
-                  className={`btn-toggle ${device.is_muted ? 'muted' : 'unmuted'}`}
-                  onClick={async () => {
-                    await api.toggleMute(device.id)
-                    await refreshDevices()
-                  }}>
-                  {device.is_muted ? 'Unmute' : 'Mute'}
-                </button>
-              </div>
+              <button
+                type="button"
+                className="btn-toggle"
+                aria-pressed={device.is_muted}
+                aria-label={`${device.is_muted ? 'Unmute' : 'Mute'} ${device.name}`}
+                disabled={busy}
+                onClick={() => handleMute(device)}
+              >
+                {device.is_muted ? 'Muted' : 'Mute'}
+              </button>
             </div>
           ))}
         </div>
+
+        {ready && <p className="device-summary">{devices.length} devices · {muted_count} muted</p>}
       </main>
     </div>
   )

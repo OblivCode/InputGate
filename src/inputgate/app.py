@@ -135,6 +135,17 @@ def _startDev(api: Api, port: int = 5173):
         _terminateProcess(process)
 
 
+def _startProduction(api: Api):
+    """Launch the application using the built frontend."""
+
+    index_path = _WEB_DIR / "index.html"
+
+    if not index_path.is_file():
+        raise RuntimeError("Frontend build missing. Run npm run build in src/frontend.")
+
+    _openWindow(str(index_path), api)
+
+
 def main(dev: bool = False):
     """Initialise and launch InputGate."""
 
@@ -147,18 +158,14 @@ def main(dev: bool = False):
     )
     args = parser.parse_args()
 
+    # Initialise the backend and frontend communication layer.
     manager = _createManager()
     api = Api(manager)
 
     if args.dev:
         _startDev(api)
     else:
-        index_path = _WEB_DIR / "index.html"
-
-        if not index_path.is_file():
-            raise RuntimeError("Frontend build missing. Run npm run build in src/frontend.")
-
-        _openWindow(str(index_path), api)
+        _startProduction(api)
 
 
 def dev():
