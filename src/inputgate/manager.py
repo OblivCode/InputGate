@@ -29,19 +29,20 @@ class DeviceManager:
         with self._lock:
             return self._discovery.getDevices()
 
-    def toggleMute(self, device_id: str) -> bool:
-        """Toggle a device and return its resulting mute state."""
+    def setMuted(self, device_id: str, mute: bool) -> bool:
+        """Set the desired mute state and return the resulting state."""
         with self._lock:
-            if self._control.isMuted(device_id):
-                # Release retained grabs even if the device has disconnected.
-                self._control.unmuteDevice(device_id)
-            else:
-                devices = self._discovery.getDevices()
-
-                if not any(device.id == device_id for device in devices):
+            if mute:
+                if not any(
+                    device.id == device_id
+                    for device in self._discovery.getDevices()
+                ):
                     raise ValueError(f"Unknown device ID: {device_id}")
 
                 self._control.muteDevice(device_id)
+            else:
+                # Release retained grabs even if the device has disconnected.
+                self._control.unmuteDevice(device_id)
 
             # Read the resulting state, including after an unsuccessful operation.
             return self._control.isMuted(device_id)
