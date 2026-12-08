@@ -21,6 +21,33 @@ _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 _WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
+def _configureLogging(dev: bool) -> None:
+    """Write application logs to the terminal and a live session log."""
+
+    level = logging.DEBUG if dev else logging.WARNING
+    handlers = [logging.StreamHandler()]
+
+    # Keep terminal logging available even when the current directory is read-only.
+    try:
+        handlers.append(logging.FileHandler(
+            "inputgate.log",
+            mode="w",
+            encoding="utf-8"
+        ))
+    except OSError as error:
+        logging.getLogger(__name__).warning("Unable to open inputgate.log: %s", error)
+
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+        handlers=handlers,
+        force=True
+    )
+
+    logging.getLogger("inputgate").setLevel(level)
+
+
 def _createManager() -> DeviceManager:
     """Initialise the backend for the current operating system."""
 
@@ -168,14 +195,7 @@ def main(dev: bool = False):
     args = parser.parse_args()
 
     # Configure logging before the initial device scan.
-    logging.basicConfig(
-        level=logging.WARNING,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%H:%M:%S"
-    )
-    logging.getLogger("inputgate").setLevel(
-        logging.DEBUG if args.dev else logging.WARNING
-    )
+    _configureLogging(args.dev)
     logger.info("Starting InputGate in %s mode", "development" if args.dev else "production")
 
     # Initialise the backend and frontend communication layer.
