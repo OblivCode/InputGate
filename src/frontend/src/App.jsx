@@ -56,10 +56,20 @@ function App() {
     let started = false
 
     const connect = async () => {
-      if (started || !window.pywebview?.api) return
+      if (started || cancelled) return
+
+      // The API object can exist before pywebview exposes its methods.
+      const bridge = window.pywebview?.api
+      if (
+        typeof bridge?.getDevices !== 'function' ||
+        typeof bridge?.refreshDevices !== 'function' ||
+        typeof bridge?.setMuted !== 'function'
+      ) return
+
       started = true
       clearInterval(interval)
       clearTimeout(timeout)
+      window.removeEventListener('pywebviewready', connect)
 
       try {
         const result = await api.getDevices()
@@ -77,18 +87,22 @@ function App() {
     const interval = setInterval(connect, 100)
     const timeout = setTimeout(() => {
       clearInterval(interval)
+      window.removeEventListener('pywebviewready', connect)
       if (!cancelled) {
         setLoading(false)
         showError('Failed to connect to backend API within timeout.')
       }
     }, API_TIMEOUT)
 
+    // Handle both a newly injected bridge and one already ready on mount.
+    window.addEventListener('pywebviewready', connect)
     connect()
 
     return () => {
       cancelled = true
       clearInterval(interval)
       clearTimeout(timeout)
+      window.removeEventListener('pywebviewready', connect)
     }
   }, [])
 
