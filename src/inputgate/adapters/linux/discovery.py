@@ -68,9 +68,9 @@ def _blockToDeviceNode(block: str) -> DeviceNode | None:
     product = _getFieldFromDeviceBlock(block, "Product")
     name = _getFieldFromDeviceBlock(block, "Name")
     physical_port = _getFieldFromDeviceBlock(block, "Phys")
-    event = _getFieldFromDeviceBlock(block, "Handlers", "event")
+    event_name = _getFieldFromDeviceBlock(block, "Handlers", "event")
 
-    if not all((vendor, product, name, physical_port, event)):
+    if not all((vendor, product, name, physical_port, event_name)):
         return None
    
     return DeviceNode(
@@ -78,7 +78,7 @@ def _blockToDeviceNode(block: str) -> DeviceNode | None:
         product=product,
         name=name,
         physical_port=physical_port,
-        event=event
+        event_name=event_name
     )
 
 
@@ -87,7 +87,7 @@ def _discoverDeviceNodes() -> list[DeviceNode]:
     """Discover all Linux input event nodes.
 
     Returns:
-        A set of DeviceNode objects representing the discovered input event nodes.
+        A list of discovered DeviceNode objects.
     """
 
     # Read the input devices file and split it into device blocks

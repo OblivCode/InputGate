@@ -3,20 +3,35 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class DeviceNode:
-    """One Linux input event node. Represents a single /dev/input/eventX file."""
+    """A single Linux input event node."""
 
     name: str
-    event_name: str # Event node name. e.g. event0
-    physical_port: str #
-    vendor: str = ""
-    product: str = ""
+
+    # Kernel-assigned event name, e.g. event5.
+    # Corresponds to /dev/input/event5.
+    event_name: str
+
+    # Original physical path, e.g. usb-port-1/input0.
+    physical_port: str
+
+    # Hardware identification codes in hexadecimal.
+    vendor: str = ""   # e.g. 046d (Logitech)
+    product: str = ""  # e.g. c539
 
 
 @dataclass
 class LinuxDevice:
-    """A physical peripheral and its event nodes."""
+    """A peripheral composed of related Linux input event nodes."""
 
-    muted: bool = False
+    # Normalised physical connection identifier.
+    # e.g. usb-port-1/input0 -> usb-port-1
     id: str
+
+    # The representative node (shortest name) is placed first.
+    # e.g. Logitech Mouse, Logitech Mouse Consumer Control
     nodes: list[DeviceNode]
-    group_id: int = -1
+
+    @property
+    def name(self) -> str:
+        """Return the representative device name."""
+        return self.nodes[0].name
