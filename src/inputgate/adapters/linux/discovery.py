@@ -1,5 +1,6 @@
 """Linux input device discovery and peripheral grouping."""
 
+from ...models import Device
 from .models import DeviceNode, LinuxDevice
 
 # Example device block:
@@ -146,11 +147,29 @@ def _groupDeviceNodes(device_nodes: list[DeviceNode]) -> list[LinuxDevice]:
 
     return devices
 
-# TODO: Filtering
-def getDevices() -> list[LinuxDevice]:
-    """Discover input devices and group their associated event nodes."""
+class LinuxDiscovery:
+    """Linux adapter implementing the DeviceDiscovery port."""
 
-    device_nodes: list[DeviceNode] = _discoverDeviceNodes()
-    devices: list[LinuxDevice] = _groupDeviceNodes(device_nodes)
+    def __init__(self):
+        # Connection ID -> native device, e.g. "usb-port-1" -> LinuxDevice(...).
+        self._devices: dict[str, LinuxDevice] = {}
+        self.refreshDevices()
 
-    return devices
+    def refreshDevices(self) -> None:
+        """Scan Linux and replace the current native device registry."""
+
+        devices = _groupDeviceNodes(_discoverDeviceNodes())
+        self._devices = {device.id: device for device in devices}
+
+    def getNativeDevice(self, device_id: str) -> LinuxDevice | None:
+        """Retrieve a native device without rescanning."""
+
+        return self._devices.get(device_id)
+
+    def getDevices(self) -> list[Device]:
+        """Return shared models from the current registry without rescanning."""
+
+        return [
+            Device(id=device.id, name=device.name)
+            for device in self._devices.values()
+        ]
