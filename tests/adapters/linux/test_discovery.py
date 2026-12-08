@@ -158,3 +158,14 @@ class TestLinuxDiscovery:
                 Device(id="usb-port-1", name="Logitech Mouse", types=frozenset({DeviceType.MOUSE})),
                 Device(id="usb-port-2", name="USB Keyboard", types=frozenset({DeviceType.KEYBOARD})),
             ]
+
+    def testExcludedDeviceNotRegistered(self, mouseNodes, powerButtonNodes):
+        with patch(
+            "inputgate.adapters.linux.discovery._discoverDeviceNodes",
+            return_value=mouseNodes + powerButtonNodes,
+        ):
+            discovery = LinuxDiscovery()
+            assert discovery.getNativeDevice("platform-button") is None
+            assert discovery.getDevices() == [
+                Device(id="usb-port-1", name="Logitech Mouse", types=frozenset({DeviceType.MOUSE}))
+            ]

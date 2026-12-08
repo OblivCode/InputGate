@@ -2,7 +2,8 @@
 
 import pytest
 
-from inputgate.adapters.linux.models import DeviceNode
+from inputgate.adapters.linux.models import DeviceNode, LinuxDevice
+from inputgate.models import DeviceType
 
 
 @pytest.fixture
@@ -34,3 +35,31 @@ def deviceBlocks(mouseNodes, keyboardNodes) -> str:
         f'H: Handlers={node.event_name}'
         for node in mouseNodes + keyboardNodes
     )
+
+
+@pytest.fixture
+def powerButtonNodes() -> list[DeviceNode]:
+    """A system power button that is not a supported peripheral."""
+    return [
+        DeviceNode("Power Button", "event0", "platform-button/input0", "0000", "0001"),
+    ]
+
+
+@pytest.fixture
+def mouseDevice(mouseNodes) -> LinuxDevice:
+    return LinuxDevice("usb-port-1", mouseNodes, frozenset({DeviceType.MOUSE}))
+
+
+@pytest.fixture
+def keyboardDevice(keyboardNodes) -> LinuxDevice:
+    return LinuxDevice("usb-port-2", keyboardNodes, frozenset({DeviceType.KEYBOARD}))
+
+
+@pytest.fixture
+def powerButtonDevice(powerButtonNodes) -> LinuxDevice:
+    return LinuxDevice("platform-button", powerButtonNodes, frozenset({DeviceType.OTHER}))
+
+
+@pytest.fixture
+def devices(mouseDevice, keyboardDevice, powerButtonDevice) -> list[LinuxDevice]:
+    return [mouseDevice, powerButtonDevice, keyboardDevice]
