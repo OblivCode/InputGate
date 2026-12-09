@@ -115,43 +115,21 @@ class DBusControl:
             self._bus
         )
         if not self._interface.isValid():
-            error = self._interface.lastError()
-            if error.isValid():
-                raise RuntimeError(f"{error.name()}: {error.message()}")
-            raise RuntimeError("Unable to create the InputGate D-Bus interface.")
+            raise RuntimeError(self._interface.lastError().message())
 
         self._interface.setTimeout(5000)
 
     def _call(self, method: str, *args):
         """Call a remote method and return its result."""
-
-        from PySide6.QtDBus import QDBusMessage
+        from PySide6.QtDBus import QDBusReply
 
         message = self._interface.call(method, *args)
+        reply = QDBusReply(message)
 
-        if message.type() == QDBusMessage.MessageType.ErrorMessage:
-            error_name = message.errorName() or "D-Bus error"
-            error_message = message.errorMessage() or "No further details were provided."
-            raise RuntimeError(f"{error_name}: {error_message}")
+        if not reply.isValid():
+            raise RuntimeError(reply.error().message())
 
-        if message.type() != QDBusMessage.MessageType.ReplyMessage:
-            error = self._interface.lastError()
-            if error.isValid():
-                raise RuntimeError(f"{error.name()}: {error.message()}")
-
-            raise RuntimeError(
-                f"No valid D-Bus reply received for method {method!r}."
-            )
-
-        arguments = message.arguments()
-
-        if not arguments:
-            return None
-
-        if len(arguments) == 1:
-            return arguments[0]
-
-        return tuple(arguments)
+        return reply.value()
 
     def ping(self) -> str:
         """Verify communication with the experimental service."""

@@ -51,10 +51,14 @@ def main() -> int:
 
     service_registered = True
     object_registered = True
+    received_signal = None
 
     def cleanup() -> None:
         """Release the D-Bus name and object exactly once."""
         nonlocal service_registered, object_registered
+
+        if received_signal is not None:
+            logger.info("Received %s; shutting down", received_signal.name)
 
         if service_registered:
             bus.unregisterService(SERVICE_NAME)
@@ -68,7 +72,8 @@ def main() -> int:
 
     def handleShutdown(signum, frame) -> None:
         """Ask Qt's event loop to stop after SIGINT or SIGTERM."""
-        logger.info("Received %s; shutting down", signal.Signals(signum).name)
+        nonlocal received_signal
+        received_signal = signal.Signals(signum)
         app.quit()
 
     # Run a small Python callback periodically so pending Python signals
