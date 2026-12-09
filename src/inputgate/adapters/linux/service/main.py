@@ -1,10 +1,11 @@
 """Unprivileged D-Bus proof of concept using Qt."""
 
+import argparse
 import logging
 import signal
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Slot
-from PySide6.QtDBus import QDBusConnection
+from PySide6.QtDBus import QDBusConnection, QDBusMessage
 
 from . import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
 
@@ -15,19 +16,28 @@ logger = logging.getLogger(__name__)
 class InputGateService(QObject):
     """Expose harmless methods for testing D-Bus communication."""
 
-    @Slot(result=str)
-    def Ping(self) -> str:
-        logger.info("Received Ping")
+    @Slot(QDBusMessage, result=str)
+    def Ping(self, message: QDBusMessage) -> str:
+        """Read the caller identity from the bus-provided message."""
+        sender = message.service()
+        logger.info("Received Ping from %s", sender)
         return "Pong"
 
 
 def main() -> int:
-    """Run the experimental service on the user's session bus."""
+    """Run the harmless service on the selected D-Bus bus."""
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
+    parser = argparse.ArgumentParser(description="InputGate D-Bus proof of concept")
+    parser.add_argument("--system", action="store_true", help="Use the system bus")
+    args = parser.parse_args()
+
     app = QCoreApplication([])
-    bus = QDBusConnection.sessionBus()
+    if args.system:
+        bus = QDBusConnection.systemBus()
+    else:
+        bus = QDBusConnection.sessionBus()
 
     if not bus.isConnected():
         logger.error("Unable to connect to D-Bus: %s", bus.lastError().message())
@@ -98,6 +108,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, handleShutdown)
 
     logger.info("D-Bus test service ready: %s", SERVICE_NAME)
+    logger.info("Using %s bus", "system" if args.system else "session")
 
     try:
         return app.exec()

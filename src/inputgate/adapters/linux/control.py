@@ -98,13 +98,16 @@ class LinuxControl:
 
 
 class DBusControl:
-    """Experimental client for the unprivileged session-bus service."""
+    """Experimental client for the harmless D-Bus service."""
 
-    def __init__(self):
+    def __init__(self, system: bool = False):
         from PySide6.QtDBus import QDBusConnection, QDBusInterface
         from .service import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
 
-        self._bus = QDBusConnection.sessionBus()
+        if system:
+            self._bus = QDBusConnection.systemBus()
+        else:
+            self._bus = QDBusConnection.sessionBus()
         if not self._bus.isConnected():
             raise RuntimeError(self._bus.lastError().message())
 
@@ -121,15 +124,20 @@ class DBusControl:
 
     def _call(self, method: str, *args):
         """Call a remote method and return its result."""
-        from PySide6.QtDBus import QDBusReply
+        from PySide6.QtDBus import QDBusMessage
 
         message = self._interface.call(method, *args)
-        reply = QDBusReply(message)
+        if message.type() == QDBusMessage.MessageType.ErrorMessage:
+            raise RuntimeError(f"{message.errorName()}: {message.errorMessage()}")
+        if message.type() != QDBusMessage.MessageType.ReplyMessage:
+            raise RuntimeError(f"No valid D-Bus reply for {method}")
 
-        if not reply.isValid():
-            raise RuntimeError(reply.error().message())
-
-        return reply.value()
+        arguments = message.arguments()
+        if not arguments:
+            return None
+        if len(arguments) == 1:
+            return arguments[0]
+        return tuple(arguments)
 
     def ping(self) -> str:
         """Verify communication with the experimental service."""
@@ -142,11 +150,16 @@ class DBusControl:
 
 def _testConnection() -> int:
     """Run the standalone D-Bus smoke test without opening the GUI."""
+    import argparse
     from PySide6.QtCore import QCoreApplication
+
+    parser = argparse.ArgumentParser(description="InputGate D-Bus connection check")
+    parser.add_argument("--system", action="store_true", help="Use the system bus")
+    args = parser.parse_args()
 
     app = QCoreApplication([])
     try:
-        control = DBusControl()
+        control = DBusControl(system=args.system)
         print(control.ping())
         return 0
     except RuntimeError as error:
