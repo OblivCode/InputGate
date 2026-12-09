@@ -52,10 +52,16 @@ def main() -> int:
     service_registered = True
     object_registered = True
     received_signal = None
+    cleaned_up = False
 
     def cleanup() -> None:
         """Release the D-Bus name and object exactly once."""
-        nonlocal service_registered, object_registered
+        nonlocal service_registered, object_registered, cleaned_up
+
+        if cleaned_up:
+            return
+
+        cleaned_up = True
 
         if received_signal is not None:
             logger.info("Received %s; shutting down", received_signal.name)
