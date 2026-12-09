@@ -6,9 +6,10 @@ import platform
 import signal
 import socket
 import subprocess
-import sys
 import time
 from pathlib import Path
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import webview
 
@@ -49,8 +50,9 @@ def _configureLogging(dev: bool) -> None:
     logging.getLogger("inputgate").setLevel(level)
 
 
-def _createManager() -> DeviceManager:
-    """Initialise the backend for the current operating system."""
+@contextmanager
+def _createManager() -> Iterator[DeviceManager]:
+    """Initialise and clean up the backend for the current operating system."""
 
     system = platform.system()
     logger.info("Selecting backend for %s", system)
@@ -62,7 +64,11 @@ def _createManager() -> DeviceManager:
         discovery = LinuxDiscovery()
         control = LinuxControl(discovery)
 
-        return DeviceManager(discovery, control)
+        try:
+            yield DeviceManager(discovery, control)
+        finally:
+            control.close()
+        return
 
     raise RuntimeError(f"Unsupported operating system: {system}")
 
@@ -116,9 +122,9 @@ def _isPortOpen(port: int) -> bool:
 
 
 def _terminateProcess(process: subprocess.Popen):
-    """Stop a development process and its children."""
+    """Stop Vite and its child processes."""
 
-    # Each development process starts in its own process group.
+    # Linux process group includes npm and the Vite process it starts.
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -132,60 +138,6 @@ def _terminateProcess(process: subprocess.Popen):
         except ProcessLookupError:
             pass
         process.wait()
-
-
-def _startDevService() -> subprocess.Popen:
-    """Start the harmless Linux session-bus service for development."""
-
-    logger.info("Starting InputGate D-Bus development service")
-    process = subprocess.Popen(
-        [sys.executable, "-m", "inputgate.adapters.linux.service.main"],
-        start_new_session=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-
-    # Forward service output into the application's terminal and log file.
-    from threading import Event, Thread
-
-    ready = Event()
-
-    def forwardOutput():
-        if process.stdout is None:
-            return
-
-        with process.stdout:
-            for line in process.stdout:
-                message = line.rstrip()
-                logger.info("D-Bus service: %s", message)
-                if "D-Bus test service ready:" in message:
-                    ready.set()
-
-    output_thread = Thread(target=forwardOutput, daemon=True)
-    output_thread.start()
-
-    try:
-        deadline = time.monotonic() + 10
-
-        while not ready.wait(timeout=0.1):
-            if process.poll() is not None:
-                raise RuntimeError("D-Bus development service exited before startup.")
-
-            if time.monotonic() >= deadline:
-                raise RuntimeError("D-Bus development service did not become ready.")
-
-        if process.poll() is not None:
-            raise RuntimeError("D-Bus development service exited during startup.")
-
-        return process
-
-    except BaseException:
-        _terminateProcess(process)
-        output_thread.join(timeout=1)
-        raise
 
 
 def _startDev(api: Api, port: int = 5173):
@@ -253,19 +205,14 @@ def main(dev: bool = False):
     _configureLogging(args.dev)
     logger.info("Starting InputGate in %s mode", "development" if args.dev else "production")
 
-    # Initialise the backend and frontend communication layer.
-    manager = _createManager()
-    api = Api(manager)
+    # The selected adapter manages its own platform-specific resources.
+    with _createManager() as manager:
+        api = Api(manager)
 
-    if args.dev:
-        service = _startDevService()
-        try:
+        if args.dev:
             _startDev(api)
-        finally:
-            logger.info("Stopping InputGate D-Bus development service")
-            _terminateProcess(service)
-    else:
-        _startProduction(api)
+        else:
+            _startProduction(api)
 
 
 def dev():

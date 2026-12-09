@@ -2,6 +2,8 @@
 
 import fcntl
 import logging
+import subprocess
+import sys
 from io import BufferedReader
 
 from .discovery import LinuxDiscovery
@@ -22,6 +24,13 @@ class LinuxControl:
         # Connection ID -> open event handles.
         # e.g. "usb-port-1" -> handles for event5 and event6.
         self._active_grabs: dict[str, list[BufferedReader]] = {}
+
+        self._service = LinuxService()
+        self._service.start()
+
+    def close(self) -> None:
+        """Clean up resources owned by the Linux adapter."""
+        self._service.stop()
 
     def muteDevice(self, device_id: str) -> bool:
         """Acquire exclusive grabs on the device's event nodes."""
@@ -97,34 +106,93 @@ class LinuxControl:
         return device_id in self._active_grabs
 
 
-class DBusControl:
-    """Experimental client for the harmless D-Bus service."""
+class LinuxService:
+    """Manage the Linux service process and D-Bus connection."""
 
     def __init__(self, system: bool = False):
+        self._system = system
+        self._process: subprocess.Popen | None = None
+        self._bus = None
+        self._interface = None
+
+    def start(self) -> None:
+        """Start the temporary unprivileged service in the same terminal."""
+
+        # System-bus activation will eventually replace this local process.
+        if self._system:
+            self.connect()
+            return
+
+        if self._process is not None and self._process.poll() is None:
+            return
+
+        logger.info("Starting InputGate D-Bus service")
+        self._process = subprocess.Popen(
+            [sys.executable, "-m", "inputgate.adapters.linux.service.main"],
+            stdin=subprocess.DEVNULL,
+            start_new_session=True
+        )
+
+    def stop(self) -> None:
+        """Stop only a service process owned by this instance."""
+
+        self.disconnect()
+
+        process = self._process
+        if process is None:
+            return
+
+        logger.info("Stopping InputGate D-Bus service")
+
+        if process.poll() is None:
+            process.terminate()
+
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+        self._process = None
+
+    def connect(self) -> None:
+        """Connect to a running service after Qt has been initialised."""
+
         from PySide6.QtDBus import QDBusConnection, QDBusInterface
         from .service import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
 
-        if system:
-            self._bus = QDBusConnection.systemBus()
+        if self._system:
+            bus = QDBusConnection.systemBus()
         else:
-            self._bus = QDBusConnection.sessionBus()
-        if not self._bus.isConnected():
-            raise RuntimeError(self._bus.lastError().message())
+            bus = QDBusConnection.sessionBus()
 
-        self._interface = QDBusInterface(
+        if not bus.isConnected():
+            raise RuntimeError(bus.lastError().message())
+
+        interface = QDBusInterface(
             SERVICE_NAME,
             OBJECT_PATH,
             INTERFACE_NAME,
-            self._bus
+            bus
         )
-        if not self._interface.isValid():
-            raise RuntimeError(self._interface.lastError().message())
+        if not interface.isValid():
+            raise RuntimeError(interface.lastError().message())
 
-        self._interface.setTimeout(5000)
+        interface.setTimeout(5000)
+        self._bus = bus
+        self._interface = interface
+
+    def disconnect(self) -> None:
+        """Release our references to the D-Bus interface and shared bus."""
+        self._interface = None
+        self._bus = None
 
     def _call(self, method: str, *args):
         """Call a remote method and return its result."""
         from PySide6.QtDBus import QDBusMessage
+
+        if self._interface is None:
+            raise RuntimeError("InputGate D-Bus service is not connected.")
 
         message = self._interface.call(method, *args)
         if message.type() == QDBusMessage.MessageType.ErrorMessage:
@@ -159,8 +227,9 @@ def _testConnection() -> int:
 
     app = QCoreApplication([])
     try:
-        control = DBusControl(system=args.system)
-        print(control.ping())
+        service = LinuxService(system=args.system)
+        service.connect()
+        print(service.ping())
         return 0
     except RuntimeError as error:
         logger.error("D-Bus connection test failed: %s", error)
