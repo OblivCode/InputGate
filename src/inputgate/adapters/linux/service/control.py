@@ -2,8 +2,11 @@
 
 import logging
 import re
+import time
 
-from evdev import InputDevice
+from evdev import InputDevice, ecodes
+
+from ....models import DeviceType
 
 from ..discovery import LinuxDiscovery
 from ..models import DeviceNode
@@ -17,8 +20,10 @@ class NativeControl:
     def __init__(self):
         self._discovery = LinuxDiscovery()
         self._active_grabs: dict[str, list[InputDevice]] = {}
+        self._shortcut_started: dict[str, float] = {}
+        self._shortcut_errors: set[str] = set()
 
-    def _openNode(self, node: DeviceNode) -> InputDevice:
+    def _openNode(self, node: DeviceNode, grab: bool = True) -> InputDevice:
         """Open a kernel event node and verify its identity before grabbing."""
         if not re.fullmatch(r"event[0-9]+", node.event_name):
             raise ValueError("Invalid input event name")
@@ -36,7 +41,8 @@ class NativeControl:
             ):
                 raise OSError("Input device changed during discovery")
 
-            handle.grab()
+            if grab:
+                handle.grab()
             return handle
         except BaseException:
             handle.close()
@@ -98,3 +104,81 @@ class NativeControl:
             if not self.unmuteDevice(device_id):
                 released = False
         return released
+
+    def _logShortcutError(self, node: str, error: Exception) -> None:
+        """Log a failed shortcut check once per node during a mute session."""
+        if node not in self._shortcut_errors:
+            logger.warning("Emergency shortcut check failed for %s: %s", node, error)
+            self._shortcut_errors.add(node)
+
+    def _shortcutHeld(self, device_id: str) -> bool:
+        """Check the three-key chord on one physical keyboard.
+
+        Query current kernel key state, rather than reading or storing
+        keystrokes. Use retained handles for grabbed devices.
+        """
+        device = self._discovery.getNativeDevice(device_id)
+        if device is None:
+            return False
+
+        keys: set[int] = set()
+        grabbed = self._active_grabs.get(device_id)
+        shortcut_keys = {
+            ecodes.KEY_LEFTCTRL, ecodes.KEY_RIGHTCTRL,
+            ecodes.KEY_LEFTALT, ecodes.KEY_RIGHTALT, ecodes.KEY_ESC
+        }
+
+        def check(handle: InputDevice) -> None:
+            keys.update(shortcut_keys.intersection(handle.active_keys()))
+
+        if grabbed:
+            for handle in grabbed:
+                try:
+                    check(handle)
+                except OSError as error:
+                    self._logShortcutError(handle.path, error)
+        else:
+            for node in device.nodes:
+                handle = None
+                try:
+                    handle = self._openNode(node, grab=False)
+                    check(handle)
+                except (OSError, ValueError) as error:
+                    self._logShortcutError(node.event_name, error)
+                finally:
+                    if handle is not None:
+                        handle.close()
+
+        return (
+            ecodes.KEY_ESC in keys
+            and bool(keys.intersection({ecodes.KEY_LEFTCTRL, ecodes.KEY_RIGHTCTRL}))
+            and bool(keys.intersection({ecodes.KEY_LEFTALT, ecodes.KEY_RIGHTALT}))
+        )
+
+    def checkEmergencyShortcut(self) -> bool:
+        """Release all grabs after Ctrl+Alt+Esc is held for three seconds.
+
+        Return False only when emergency cleanup fails, so the service
+        can exit and let the kernel release the remaining handles.
+        """
+        if not self._active_grabs:
+            self._shortcut_started.clear()
+            self._shortcut_errors.clear()
+            return True
+
+        now = time.monotonic()
+        for device in self._discovery.getDevices():
+            if DeviceType.KEYBOARD not in device.types:
+                continue
+
+            if not self._shortcutHeld(device.id):
+                self._shortcut_started.pop(device.id, None)
+                continue
+
+            started = self._shortcut_started.setdefault(device.id, now)
+            if now - started >= 3:
+                logger.info("Emergency unmute shortcut activated")
+                self._shortcut_started.clear()
+                return self.releaseAll()
+
+        return True

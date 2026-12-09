@@ -90,6 +90,19 @@ class InputGateService(QObject):
                 if status is not None:
                     self._replyAuthorization(status == 0)
 
+        if self._owner is not None:
+            try:
+                if not self._control.checkEmergencyShortcut():
+                    logger.error("Emergency release failed; stopping service")
+                    QCoreApplication.quit()
+                    return
+            except Exception:
+                # Fail open: never retain grabs if the safety check crashes.
+                logger.exception("Emergency shortcut failed; releasing input")
+                if not self._control.releaseAll():
+                    QCoreApplication.quit()
+                    return
+
         if self._owner is not None and not self._callerExists(self._owner):
             self._releaseSession()
             # The system-managed service remains available for another client.

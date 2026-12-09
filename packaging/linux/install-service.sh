@@ -6,7 +6,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 
 # Export the existing lock, without creating a separate dependency manifest.
-uv export --frozen --no-dev --no-emit-project --format requirements-txt --output-file "$stage/requirements.txt"
+uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file "$stage/requirements.txt"
 uv build --wheel --out-dir "$stage"
 # A relocatable venv is not required: create the environment at its final path.
 sudo install -d -o root -g root -m 0755 /opt/inputgate

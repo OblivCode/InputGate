@@ -106,6 +106,31 @@ function App() {
     }
   }, [])
 
+  // Emergency unmute can change device state without a frontend action.
+  useEffect(() => {
+    if (!ready || !devices.some(device => device.is_muted)) return
+
+    let cancelled = false
+    const interval = setInterval(async () => {
+      if (pending.current) return
+      pending.current = true
+
+      try {
+        const result = await api.getDevices()
+        if (!cancelled) setDevices(result)
+      } catch (error) {
+        if (!cancelled) console.warn('Unable to update mute states:', error)
+      } finally {
+        pending.current = false
+      }
+    }, 1000)
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [ready, devices.some(device => device.is_muted)])
+
   const refreshDevices = async () => {
     if (pending.current) return
     pending.current = true
@@ -193,6 +218,9 @@ function App() {
       </header>
 
       <main className="app-main">
+        <p className="emergency-hint">
+          Emergency unmute: hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Esc</kbd> for 3 seconds.
+        </p>
         {loading && <p className="status-message">Loading devices...</p>}
         {!loading && ready && devices.length === 0 && (
           <p className="status-message">No input devices detected.</p>

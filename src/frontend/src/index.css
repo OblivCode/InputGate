@@ -1,14 +1,14 @@
 :root {
   color-scheme: light;
-  --bg: #f7f7f7;
+  --bg: #e8e8e8;
   --text: #666;
   --text-h: #202020;
-  --border: #d9d9d9;
-  --card-bg: #fff;
-  --muted-bg: #eee;
-  --muted-border: #ddd;
+  --border: #cdcdcd;
+  --card-bg: #f0f0f0;
+  --muted-bg: #dedede;
+  --muted-border: #ccc;
   --muted-text: #666;
-  --hover-bg: #e8e8e8;
+  --hover-bg: #e2e2e2;
 
   font: 16px/1.5 system-ui, 'Segoe UI', sans-serif;
   color: var(--text);
