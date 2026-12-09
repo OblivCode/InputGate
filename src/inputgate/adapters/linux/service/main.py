@@ -1,8 +1,9 @@
 """Unprivileged D-Bus proof of concept using Qt."""
 
 import logging
+import signal
 
-from PySide6.QtCore import QCoreApplication, QObject, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QTimer, Slot
 from PySide6.QtDBus import QDBusConnection
 
 from . import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
@@ -22,6 +23,7 @@ class InputGateService(QObject):
 
 def main() -> int:
     """Run the experimental service on the user's session bus."""
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
     app = QCoreApplication([])
@@ -32,6 +34,7 @@ def main() -> int:
         return 1
 
     service = InputGateService()
+
     if not bus.registerObject(
         OBJECT_PATH,
         INTERFACE_NAME,
@@ -46,13 +49,52 @@ def main() -> int:
         bus.unregisterObject(OBJECT_PATH)
         return 1
 
+    service_registered = True
+    object_registered = True
+
+    def cleanup() -> None:
+        """Release the D-Bus name and object exactly once."""
+        nonlocal service_registered, object_registered
+
+        if service_registered:
+            bus.unregisterService(SERVICE_NAME)
+            service_registered = False
+
+        if object_registered:
+            bus.unregisterObject(OBJECT_PATH)
+            object_registered = False
+
+        logger.info("D-Bus service stopped")
+
+    def handleShutdown(signum, frame) -> None:
+        """Ask Qt's event loop to stop after SIGINT or SIGTERM."""
+        logger.info("Received %s; shutting down", signal.Signals(signum).name)
+        app.quit()
+
+    # Run a small Python callback periodically so pending Python signals
+    # are handled while Qt is running its native event loop.
+    signal_timer = QTimer()
+    signal_timer.setInterval(100)
+    signal_timer.timeout.connect(lambda: None)
+    signal_timer.start()
+
+    previous_sigint = signal.getsignal(signal.SIGINT)
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+
+    app.aboutToQuit.connect(cleanup)
+
+    signal.signal(signal.SIGINT, handleShutdown)
+    signal.signal(signal.SIGTERM, handleShutdown)
+
     logger.info("D-Bus test service ready: %s", SERVICE_NAME)
 
     try:
         return app.exec()
     finally:
-        bus.unregisterService(SERVICE_NAME)
-        bus.unregisterObject(OBJECT_PATH)
+        signal_timer.stop()
+        cleanup()
+        signal.signal(signal.SIGINT, previous_sigint)
+        signal.signal(signal.SIGTERM, previous_sigterm)
 
 
 if __name__ == "__main__":
