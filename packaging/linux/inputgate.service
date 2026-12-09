@@ -1,0 +1,14 @@
+[Unit]
+Description=InputGate device control service
+
+[Service]
+Type=dbus
+BusName=io.github.oblivcode.InputGate1
+ExecStart=/opt/inputgate/.venv/bin/python -I -m inputgate.adapters.linux.service.main --system
+User=root
+WorkingDirectory=/
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+UMask=0077

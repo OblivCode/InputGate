@@ -62,7 +62,7 @@ def _createManager() -> Iterator[DeviceManager]:
         from .adapters.linux.control import LinuxControl
 
         discovery = LinuxDiscovery()
-        control = LinuxControl(discovery)
+        control = LinuxControl()
 
         try:
             yield DeviceManager(discovery, control)

@@ -4,51 +4,199 @@ import argparse
 import logging
 import os
 import signal
+import time
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Slot
 from PySide6.QtDBus import QDBusConnection, QDBusMessage
 
 from . import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
+from .control import NativeControl
+from .permissions import requestAuthorization
 
 
 logger = logging.getLogger(__name__)
 
 
 class InputGateService(QObject):
-    """Expose harmless methods for testing D-Bus communication."""
+    """Authorize one client and perform input control on its behalf."""
+
+    def __init__(self, bus: QDBusConnection):
+        super().__init__()
+        self._bus = bus
+        self._control = NativeControl()
+        self._owner: str | None = None
+        self._pending: QDBusMessage | None = None
+        self._authorization = None
+        self._deadline = 0.0
+
+        # Poll the helper and caller ownership without blocking Qt's event loop.
+        self._timer = QTimer(self)
+        self._timer.setInterval(250)
+        self._timer.timeout.connect(self._checkSession)
+        self._timer.start()
+
+    def _callerExists(self, sender: str) -> bool:
+        if not sender.startswith(":") or not self._bus.isConnected():
+            return False
+        reply = self._bus.interface().isServiceRegistered(sender)
+        return reply.isValid() and reply.value()
+
+    def _replyAuthorization(self, allowed: bool) -> None:
+        message = self._pending
+        self._pending = None
+        process = self._authorization
+        self._authorization = None
+
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait()
+
+        if message is None:
+            return
+
+        sender = message.service()
+        if allowed and self._callerExists(sender):
+            self._owner = sender
+            logger.info("Authorised control session for %s", sender)
+        else:
+            allowed = False
+            logger.info("Authorisation denied or cancelled for %s", sender)
+
+        reply = message.createReply()
+        reply.setArguments([allowed])
+        if not self._bus.send(reply) and allowed:
+            self._releaseSession()
+
+    def _releaseSession(self) -> None:
+        self._owner = None
+        if not self._control.releaseAll():
+            # Process exit also releases kernel file descriptors.
+            logger.error("Could not release all grabs; stopping service")
+            QCoreApplication.quit()
+        logger.info("Control session released")
+
+    def _checkSession(self) -> None:
+        if not self._bus.isConnected():
+            self.close()
+            QCoreApplication.quit()
+            return
+
+        if self._pending is not None:
+            sender = self._pending.service()
+            if not self._callerExists(sender) or time.monotonic() >= self._deadline:
+                self._replyAuthorization(False)
+            else:
+                status = self._authorization.poll()
+                if status is not None:
+                    self._replyAuthorization(status == 0)
+
+        if self._owner is not None and not self._callerExists(self._owner):
+            self._releaseSession()
+            # The system-managed service remains available for another client.
+
+    def _requireOwner(self, message: QDBusMessage) -> bool:
+        if self._owner is not None and message.service() == self._owner:
+            return True
+
+        message.setDelayedReply(True)
+        self._bus.send(message.createErrorReply(
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "An authorised InputGate control session is required."
+        ))
+        return False
 
     @Slot(QDBusMessage, result=str)
     def Ping(self, message: QDBusMessage) -> str:
-        """Read the caller identity from the bus-provided message."""
-        sender = message.service()
-        logger.info("Received Ping from %s", sender)
+        logger.info("Received Ping from %s", message.service())
         return "Pong"
+
+    @Slot(QDBusMessage, result=bool)
+    def OpenSession(self, message: QDBusMessage) -> bool:
+        sender = message.service()
+        message.setDelayedReply(True)
+
+        if self._owner == sender:
+            reply = message.createReply()
+            reply.setArguments([True])
+            self._bus.send(reply)
+            return False
+
+        if self._owner is not None or self._pending is not None or not self._callerExists(sender):
+            reply = message.createReply()
+            reply.setArguments([False])
+            self._bus.send(reply)
+            return False
+
+        try:
+            self._authorization = requestAuthorization(sender)
+        except (OSError, ValueError) as error:
+            logger.error("Cannot request Polkit authorization: %s", error)
+            reply = message.createReply()
+            reply.setArguments([False])
+            self._bus.send(reply)
+            return False
+
+        self._pending = QDBusMessage(message)
+        self._deadline = time.monotonic() + 90
+        return False
+
+    @Slot(QDBusMessage, result=bool)
+    def CloseSession(self, message: QDBusMessage) -> bool:
+        if not self._requireOwner(message):
+            return False
+        self._releaseSession()
+        return True
+
+    @Slot(str, QDBusMessage, result=bool)
+    def MuteDevice(self, device_id: str, message: QDBusMessage) -> bool:
+        if not self._requireOwner(message):
+            return False
+        try:
+            return self._control.muteDevice(device_id)
+        except OSError as error:
+            logger.error("Device discovery failed: %s", error)
+            return False
+
+    @Slot(str, QDBusMessage, result=bool)
+    def UnmuteDevice(self, device_id: str, message: QDBusMessage) -> bool:
+        if not self._requireOwner(message):
+            return False
+        return self._control.unmuteDevice(device_id)
+
+    @Slot(str, QDBusMessage, result=bool)
+    def IsMuted(self, device_id: str, message: QDBusMessage) -> bool:
+        if not self._requireOwner(message):
+            return False
+        return self._control.isMuted(device_id)
+
+    def close(self) -> None:
+        """Cancel any pending prompt and release all grabs before exit."""
+        self._timer.stop()
+        self._replyAuthorization(False)
+        self._releaseSession()
 
 
 def main() -> int:
-    """Run the harmless service on the selected D-Bus bus."""
+    """Run the privileged device control service on the system bus."""
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
     parser = argparse.ArgumentParser(description="InputGate D-Bus proof of concept")
-    parser.add_argument("--system", action="store_true", help="Use the system bus")
+    parser.add_argument("--system", action="store_true", help="Use the system bus (required)")
     args = parser.parse_args()
 
-    if args.system and os.geteuid() != 0:
-        logger.error("The system service must run as root via systemd.")
+    if not args.system or os.geteuid() != 0:
+        logger.error("Run the privileged service with --system as root.")
         return 1
 
     app = QCoreApplication([])
-    if args.system:
-        bus = QDBusConnection.systemBus()
-    else:
-        bus = QDBusConnection.sessionBus()
+    bus = QDBusConnection.systemBus()
 
     if not bus.isConnected():
         logger.error("Unable to connect to D-Bus: %s", bus.lastError().message())
         return 1
 
-    service = InputGateService()
+    service = InputGateService(bus)
 
     if not bus.registerObject(
         OBJECT_PATH,
@@ -81,6 +229,8 @@ def main() -> int:
         if received_signal is not None:
             logger.info("Received %s; shutting down", received_signal.name)
 
+        service.close()
+
         if service_registered:
             bus.unregisterService(SERVICE_NAME)
             service_registered = False
@@ -112,7 +262,7 @@ def main() -> int:
     signal.signal(signal.SIGINT, handleShutdown)
     signal.signal(signal.SIGTERM, handleShutdown)
 
-    logger.info("D-Bus test service ready: %s", SERVICE_NAME)
+    logger.info("D-Bus control service ready: %s", SERVICE_NAME)
     logger.info("Using %s bus (effective UID: %d)", "system" if args.system else "session", os.geteuid())
 
     try:

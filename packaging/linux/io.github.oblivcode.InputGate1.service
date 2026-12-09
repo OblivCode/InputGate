@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=io.github.oblivcode.InputGate1
+Exec=/opt/inputgate/.venv/bin/python -I -m inputgate.adapters.linux.service.main --system
+User=root
+SystemdService=inputgate.service
