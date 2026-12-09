@@ -88,6 +88,34 @@ Functions use `fooBar()`, variables use `foo_bar`, and classes use `FooBar`.
 Internal helpers use a leading underscore. Keep comments concise and explain
 meaning, assumptions, or non-obvious behaviour.
 
+### Experimental Linux D-Bus service
+
+The proof of concept uses PySide6 QtDBus on both sides of the connection.
+It runs on the desktop session bus, without root, Polkit or access to input
+event files. The desktop application continues to use its existing native
+control adapter.
+
+Start the test service in one terminal:
+
+```bash
+uv run python -m inputgate.adapters.linux.service.main
+```
+
+Once the service reports that it is ready, run the client in another terminal
+in the same desktop session:
+
+```bash
+uv run python -m inputgate.adapters.linux.control
+```
+
+The client should print `Pong` and exit successfully. The service logs each
+request and remains running for further calls. Stop it with Ctrl+C. The client
+should exit with an error if the service is unavailable.
+
+This is not a privileged service yet; do not run it with sudo. System-bus
+activation, Polkit authorization, session ownership and device control will
+be added after validating the communication layer.
+
 ## Roadmap
 
 - Keyboard shortcuts for device toggles.

@@ -1,4 +1,4 @@
-"""Linux input device control using exclusive event grabs."""
+"""Linux input control and the experimental D-Bus client."""
 
 import fcntl
 import logging
@@ -95,3 +95,64 @@ class LinuxControl:
         """Return whether any acquired event handles remain for this device."""
 
         return device_id in self._active_grabs
+
+
+class DBusControl:
+    """Experimental client for the unprivileged session-bus service."""
+
+    def __init__(self):
+        from PySide6.QtDBus import QDBusConnection, QDBusInterface
+        from .service import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
+
+        self._bus = QDBusConnection.sessionBus()
+        if not self._bus.isConnected():
+            raise RuntimeError(self._bus.lastError().message())
+
+        self._interface = QDBusInterface(
+            SERVICE_NAME,
+            OBJECT_PATH,
+            INTERFACE_NAME,
+            self._bus
+        )
+        if not self._interface.isValid():
+            raise RuntimeError(self._interface.lastError().message())
+
+        self._interface.setTimeout(5000)
+
+    def _call(self, method: str, *args):
+        """Call a remote method and return its result."""
+        from PySide6.QtDBus import QDBusReply
+
+        message = self._interface.call(method, *args)
+        reply = QDBusReply(message)
+
+        if not reply.isValid():
+            raise RuntimeError(reply.error().message())
+
+        return reply.value()
+
+    def ping(self) -> str:
+        """Verify communication with the experimental service."""
+        result = self._call("Ping")
+        if result != "Pong":
+            raise RuntimeError(f"Unexpected Ping reply: {result!r}")
+
+        return result
+
+
+def _testConnection() -> int:
+    """Run the standalone D-Bus smoke test without opening the GUI."""
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication([])
+    try:
+        control = DBusControl()
+        print(control.ping())
+        return 0
+    except RuntimeError as error:
+        logger.error("D-Bus connection test failed: %s", error)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_testConnection())
