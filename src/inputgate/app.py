@@ -86,7 +86,8 @@ def _openWindow(url: str, api: Api):
         min_size=(600, 500),
     )
 
-    webview.start(http_server=True)
+    gui = "qt" if platform.system() == "Linux" else None
+    webview.start(http_server=True, gui=gui)
 
 
 def _ensureFrontendDependencies():
@@ -204,6 +205,16 @@ def main(dev: bool = False):
     # Configure logging before the initial device scan.
     _configureLogging(args.dev)
     logger.info("Starting InputGate in %s mode", "development" if args.dev else "production")
+
+    # QtDBus needs a Qt application before the Linux backend connects.
+    # pywebview reuses this QApplication when opening the Qt window.
+    qt_app = None
+    if platform.system() == "Linux":
+        os.environ["QT_API"] = "pyside6"
+        from PySide6 import QtWebEngineWidgets  # Initialise WebEngine before QApplication.
+        from PySide6.QtWidgets import QApplication
+
+        qt_app = QApplication.instance() or QApplication([])
 
     # The selected adapter manages its own platform-specific resources.
     with _createManager() as manager:

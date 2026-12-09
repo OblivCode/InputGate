@@ -1,7 +1,8 @@
-"""Unprivileged D-Bus proof of concept using Qt."""
+"""InputGate system service using QtDBus."""
 
 import argparse
 import logging
+import os
 import signal
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Slot
@@ -32,6 +33,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="InputGate D-Bus proof of concept")
     parser.add_argument("--system", action="store_true", help="Use the system bus")
     args = parser.parse_args()
+
+    if args.system and os.geteuid() != 0:
+        logger.error("The system service must run as root via systemd.")
+        return 1
 
     app = QCoreApplication([])
     if args.system:
@@ -108,7 +113,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, handleShutdown)
 
     logger.info("D-Bus test service ready: %s", SERVICE_NAME)
-    logger.info("Using %s bus", "system" if args.system else "session")
+    logger.info("Using %s bus (effective UID: %d)", "system" if args.system else "session", os.geteuid())
 
     try:
         return app.exec()
