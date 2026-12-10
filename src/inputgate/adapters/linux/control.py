@@ -2,6 +2,8 @@
 
 import logging
 
+from .journal import ServiceJournal
+
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,7 @@ class LinuxService:
     def __init__(self):
         self._bus = None
         self._authorised = False
+        self._journal = ServiceJournal()
 
     def connect(self) -> None:
         """Connect to the system bus and activate the service with Ping."""
@@ -44,6 +47,7 @@ class LinuxService:
         self._bus = bus
 
         try:
+            self._journal.start()
             logger.info("Connecting to InputGate system service")
             logger.info("InputGate system service replied: %s", self.ping())
             if self._call("OpenSession", timeout=120000) is not True:
@@ -65,6 +69,7 @@ class LinuxService:
                 self._authorised = False
 
         self._bus = None
+        self._journal.stop()
 
     def _call(self, method: str, *args, timeout: int = 15000):
         """Call a remote method, on the system bus."""
