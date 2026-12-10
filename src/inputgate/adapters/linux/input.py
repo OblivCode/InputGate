@@ -1,27 +1,41 @@
-"""Translate Linux keyboard state into shared input events."""
+"""Forward Linux keyboard events to the platform-independent core."""
 
 import logging
 from collections.abc import Callable
 
 from evdev import InputDevice, ecodes
 
-from ...models import DeviceType, KeyboardEvent, Key
+from ...models import DeviceType, InputEvent, KeyboardEvent, KeyboardReset, Key
 from .discovery import LinuxDiscovery
 from .models import DeviceNode
 
 logger = logging.getLogger(__name__)
 
-_KEY_MAP = {
-    ecodes.KEY_LEFTCTRL: Key.LEFT_CTRL,
-    ecodes.KEY_RIGHTCTRL: Key.RIGHT_CTRL,
-    ecodes.KEY_LEFTALT: Key.LEFT_ALT,
-    ecodes.KEY_RIGHTALT: Key.RIGHT_ALT,
-    ecodes.KEY_ESC: Key.ESCAPE,
+# Translate native names where they differ from the shared key names.
+_KEY_NAMES = {
+    "KEY_LEFTCTRL": Key.LEFT_CTRL.value,
+    "KEY_RIGHTCTRL": Key.RIGHT_CTRL.value,
+    "KEY_LEFTALT": Key.LEFT_ALT.value,
+    "KEY_RIGHTALT": Key.RIGHT_ALT.value,
+    "KEY_ESC": Key.ESCAPE.value,
 }
 
 
+def _translateKey(code: int) -> str | None:
+    """Translate a Linux keyboard code, without applying any binding."""
+    names = ecodes.KEY.get(code, ())
+    if isinstance(names, str):
+        names = (names,)
+
+    for name in names:
+        if name.startswith("KEY_"):
+            return _KEY_NAMES.get(name, name[4:].lower())
+
+    return None
+
+
 class LinuxInput:
-    """Observe selected keyboard keys without taking additional exclusive grabs."""
+    """Read keyboard events from both normal and exclusively grabbed devices."""
 
     def __init__(
         self,
@@ -32,103 +46,115 @@ class LinuxInput:
         self._discovery = discovery
         self._openNode = openNode
         self._getGrabbedHandles = getGrabbedHandles
-        self._subscriptions: list[
-            tuple[frozenset[Key], Callable[[KeyboardEvent], None]]
-        ] = []
-        self._previous: dict[str, set[Key]] = {}
+        self._callbacks: list[Callable[[InputEvent], None]] = []
         self._observers: dict[tuple[str, str], InputDevice] = {}
+        self._sources: dict[tuple[str, str], InputDevice] = {}
+        self._dropped: set[tuple[str, str]] = set()
         self._errors: set[str] = set()
 
-    def subscribe(
-        self, keys: frozenset[Key], callback: Callable[[KeyboardEvent], None]
-    ) -> None:
-        self._subscriptions.append((keys, callback))
+    def subscribe(self, callback: Callable[[InputEvent], None]) -> None:
+        self._callbacks.append(callback)
 
-    def _emit(self, event: KeyboardEvent) -> None:
-        for keys, callback in self._subscriptions:
-            if event.key in keys:
-                callback(event)
+    def _emit(self, event: InputEvent) -> None:
+        for callback in self._callbacks:
+            callback(event)
 
-    def _closeObserver(self, identity: tuple[str, str]) -> None:
-        handle = self._observers.pop(identity)
-        handle.close()
-
-    def poll(self) -> None:
-        """Publish changes in subscribed key state on the service event loop."""
-        selected: set[Key] = set()
-        for keys, _ in self._subscriptions:
-            selected.update(keys)
-        if not selected:
-            return
-
-        current: dict[str, set[Key]] = {}
+    def _getSources(self) -> dict[tuple[str, str], InputDevice]:
+        """Borrow grabbed handles or open non-exclusive keyboard handles."""
+        sources: dict[tuple[str, str], InputDevice] = {}
         needed: set[tuple[str, str]] = set()
-        readable_keyboard = False
 
         for device in self._discovery.getDevices():
             if DeviceType.KEYBOARD not in device.types:
                 continue
+
+            grabbed = self._getGrabbedHandles(device.id)
+            if grabbed:
+                for handle in grabbed:
+                    sources[(device.id, handle.path)] = handle
+                continue
+
             native = self._discovery.getNativeDevice(device.id)
             if native is None:
                 continue
 
-            handles = list(self._getGrabbedHandles(device.id))
-            if not handles:
-                for node in native.nodes:
-                    identity = (device.id, node.event_name)
-                    needed.add(identity)
-                    try:
-                        if identity not in self._observers:
-                            self._observers[identity] = self._openNode(node, False)
-                        handles.append(self._observers[identity])
-                    except (OSError, ValueError) as error:
-                        self._warn(node.event_name, error)
-
-            pressed: set[Key] = set()
-            supported: set[Key] = set()
-            for handle in handles:
+            for node in native.nodes:
+                identity = (device.id, f"/dev/input/{node.event_name}")
+                needed.add(identity)
                 try:
-                    codes = handle.capabilities().get(ecodes.EV_KEY, [])
-                    # Drain queued events to avoid overflow on retained handles.
-                    # Never retain or forward arbitrary keystrokes.
-                    try:
-                        for _ in handle.read():
-                            pass
-                    except BlockingIOError:
-                        pass
-                    active = handle.active_keys()
-                    for code in codes:
-                        key = _KEY_MAP.get(code)
-                        if key in selected:
-                            supported.add(key)
-                    for code in active:
-                        key = _KEY_MAP.get(code)
-                        if key in selected:
-                            pressed.add(key)
-                except OSError as error:
-                    self._warn(handle.path, error)
-
-            if (supported.intersection({Key.LEFT_CTRL, Key.RIGHT_CTRL})
-                and supported.intersection({Key.LEFT_ALT, Key.RIGHT_ALT})
-                and Key.ESCAPE in supported):
-                readable_keyboard = True
-            current[device.id] = pressed
+                    if identity not in self._observers:
+                        self._observers[identity] = self._openNode(node, False)
+                    sources[identity] = self._observers[identity]
+                except (OSError, ValueError) as error:
+                    self._warn(identity[1], error)
 
         for identity in list(self._observers):
             if identity not in needed:
-                self._closeObserver(identity)
+                self._observers.pop(identity).close()
 
-        for device_id in self._previous.keys() | current.keys():
-            previous = self._previous.get(device_id, set())
-            pressed = current.get(device_id, set())
-            for key in previous - pressed:
-                self._emit(KeyboardEvent(device_id, key, False))
-            for key in pressed - previous:
-                self._emit(KeyboardEvent(device_id, key, True))
+        return sources
 
-        self._previous = current
-        if not readable_keyboard:
-            raise RuntimeError("No readable keyboard for registered input events")
+    def _resetSource(self, identity: tuple[str, str]) -> None:
+        self._dropped.discard(identity)
+        self._emit(KeyboardReset(*identity))
+
+    def _read(self, identity: tuple[str, str], handle: InputDevice) -> bool:
+        """Forward one available batch; ignore repeats and non-keyboard events."""
+        try:
+            if ecodes.EV_KEY not in handle.capabilities():
+                return False
+
+            for event in handle.read():
+                if event.type == ecodes.EV_SYN and event.code == ecodes.SYN_DROPPED:
+                    self._resetSource(identity)
+                    self._dropped.add(identity)
+                    continue
+
+                if identity in self._dropped:
+                    if event.type == ecodes.EV_SYN and event.code == ecodes.SYN_REPORT:
+                        self._dropped.discard(identity)
+                    continue
+
+                if event.type != ecodes.EV_KEY or event.value not in (0, 1):
+                    continue
+
+                key = _translateKey(event.code)
+                if key is not None:
+                    self._emit(KeyboardEvent(
+                        identity[0], key, event.value == 1, identity[1]
+                    ))
+
+        except BlockingIOError:
+            pass
+        except OSError as error:
+            self._resetSource(identity)
+            self._warn(identity[1], error)
+            if identity in self._observers:
+                self._observers.pop(identity).close()
+            return False
+
+        return True
+
+    def poll(self) -> None:
+        """Forward keyboard events on the service event loop."""
+        if not self._callbacks:
+            return
+
+        sources = self._getSources()
+
+        for identity, handle in self._sources.items():
+            if sources.get(identity) is not handle:
+                self._resetSource(identity)
+
+        self._sources = sources
+
+        readable = False
+        for identity, handle in sources.items():
+            if self._read(identity, handle):
+                readable = True
+
+        if not readable:
+            raise RuntimeError("No readable keyboard input source")
 
     def _warn(self, node: str, error: Exception) -> None:
         if node not in self._errors:
@@ -136,8 +162,10 @@ class LinuxInput:
             self._errors.add(node)
 
     def reset(self) -> None:
-        """Stop observation and clear state; borrowed grabs are not closed here."""
-        for identity in list(self._observers):
-            self._closeObserver(identity)
-        self._previous.clear()
+        """Close owned observers only; control owns exclusive grabs."""
+        for handle in self._observers.values():
+            handle.close()
+        self._observers.clear()
+        self._sources.clear()
+        self._dropped.clear()
         self._errors.clear()

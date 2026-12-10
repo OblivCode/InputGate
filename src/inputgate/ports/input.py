@@ -1,14 +1,12 @@
 from collections.abc import Callable
 from typing import Protocol
 
-from ..models import KeyboardEvent, Key
+from ..models import InputEvent
 
 
 class DeviceInput(Protocol):
-    """Contract for subscribing to selected keyboard input events."""
+    """Contract for subscribing to input events."""
 
-    def subscribe(
-        self, keys: frozenset[Key], callback: Callable[[KeyboardEvent], None]
-    ) -> None:
-        """Deliver changes to the selected keys, not arbitrary typing."""
+    def subscribe(self, callback: Callable[[InputEvent], None]) -> None:
+        """Deliver input events without interpreting bindings."""
         ...

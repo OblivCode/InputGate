@@ -29,8 +29,8 @@ class Device:
     types: frozenset[DeviceType] = frozenset()
 
 
-class Key(Enum):
-    """Keys currently supported by the shared input event contract."""
+class Key(str, Enum):
+    """Shared names for keys used by core bindings."""
 
     LEFT_CTRL = "left_ctrl"
     RIGHT_CTRL = "right_ctrl"
@@ -41,8 +41,20 @@ class Key(Enum):
 
 @dataclass(frozen=True)
 class KeyboardEvent:
-    """A platform-independent change to a keyboard's key state."""
+    """A keyboard press or release, independent of native key codes."""
 
     device_id: str
-    key: Key
+    key: str
     pressed: bool
+    source_id: str = ""
+
+
+@dataclass(frozen=True)
+class KeyboardReset:
+    """A source was replaced, disconnected or lost events."""
+
+    device_id: str
+    source_id: str
+
+
+InputEvent = KeyboardEvent | KeyboardReset
