@@ -27,3 +27,22 @@ class Device:
     # A device may expose multiple input types.
     # An empty set means classification has not been performed yet.
     types: frozenset[DeviceType] = frozenset()
+
+
+class Key(Enum):
+    """Keys currently supported by the shared input event contract."""
+
+    LEFT_CTRL = "left_ctrl"
+    RIGHT_CTRL = "right_ctrl"
+    LEFT_ALT = "left_alt"
+    RIGHT_ALT = "right_alt"
+    ESCAPE = "escape"
+
+
+@dataclass(frozen=True)
+class KeyboardEvent:
+    """A platform-independent change to a keyboard's key state."""
+
+    device_id: str
+    key: Key
+    pressed: bool

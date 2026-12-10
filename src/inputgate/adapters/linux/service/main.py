@@ -10,6 +10,9 @@ from PySide6.QtCore import QCoreApplication, QObject, QTimer, Slot
 from PySide6.QtDBus import QDBusConnection, QDBusMessage
 
 from . import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
+from ....events import EventHandler
+from ..discovery import LinuxDiscovery
+from ..input import LinuxInput
 from .control import NativeControl
 from .permissions import requestAuthorization
 
@@ -23,7 +26,12 @@ class InputGateService(QObject):
     def __init__(self, bus: QDBusConnection):
         super().__init__()
         self._bus = bus
-        self._control = NativeControl()
+        discovery = LinuxDiscovery()
+        self._control = NativeControl(discovery)
+        self._input = LinuxInput(
+            discovery, self._control.openNode, self._control.getGrabbedHandles
+        )
+        self._events = EventHandler(self._input, self._control.unmuteAll)
         self._owner: str | None = None
         self._pending: QDBusMessage | None = None
         self._authorization = None
@@ -69,7 +77,13 @@ class InputGateService(QObject):
 
     def _releaseSession(self) -> None:
         self._owner = None
-        if not self._control.releaseAll():
+        self._events.reset()
+        try:
+            self._input.reset()
+        except OSError:
+            logger.exception("Could not close input observers")
+            QCoreApplication.quit()
+        if not self._control.unmuteAll():
             # Process exit also releases kernel file descriptors.
             logger.error("Could not release all grabs; stopping service")
             QCoreApplication.quit()
@@ -90,18 +104,20 @@ class InputGateService(QObject):
                 if status is not None:
                     self._replyAuthorization(status == 0)
 
-        if self._owner is not None:
+        if self._owner is not None and self._control.hasMutedDevices():
             try:
-                if not self._control.checkEmergencyShortcut():
-                    logger.error("Emergency release failed; stopping service")
+                self._input.poll()
+                if not self._events.tick():
                     QCoreApplication.quit()
                     return
             except Exception:
-                # Fail open: never retain grabs if the safety check crashes.
-                logger.exception("Emergency shortcut failed; releasing input")
-                if not self._control.releaseAll():
-                    QCoreApplication.quit()
-                    return
+                logger.exception("Input monitoring failed; releasing input")
+                self._releaseSession()
+                QCoreApplication.quit()
+                return
+        else:
+            self._events.reset()
+            self._input.reset()
 
         if self._owner is not None and not self._callerExists(self._owner):
             self._releaseSession()
