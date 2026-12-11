@@ -9,3 +9,10 @@
 - Consider accessible confirmation and configurable timing. Keep the emergency keyboard shortcut available independently.
 
 Deferred until after the current Linux control milestone.
+
+## Input event refinements
+
+- Consider monitoring keyboard input throughout an authorised session rather than only while devices are muted.
+- Standardise shared keyboard key identifiers and their representation across platform adapters.
+
+Deferred until after the current functionality and cleanliness pass.
