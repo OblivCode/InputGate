@@ -91,8 +91,8 @@ class NativeControl:
     def isMuted(self, device_id: str) -> bool:
         return bool(self._active_grabs.get(device_id))
 
-    def releaseAll(self) -> bool:
-        """Release all input grabs when the authorised session ends."""
+    def unmuteAll(self) -> bool:
+        """Release every retained input grab."""
         released = True
         for device_id in list(self._active_grabs):
             if not self.unmuteDevice(device_id):

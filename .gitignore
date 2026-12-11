@@ -28,10 +28,10 @@ yarn-error.log*
 # Local scratchpad & notes
 scratch/
 
-tests/
 
 # Generated frontend assets (included in distribution builds)
 /src/inputgate/web/
 
 # Local application diagnostics
 inputgate.log
+inputgate-service.log

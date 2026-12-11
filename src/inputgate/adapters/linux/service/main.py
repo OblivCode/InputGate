@@ -69,7 +69,7 @@ class InputGateService(QObject):
 
     def _releaseSession(self) -> None:
         self._owner = None
-        if not self._control.releaseAll():
+        if not self._control.unmuteAll():
             # Process exit also releases kernel file descriptors.
             logger.error("Could not release all grabs; stopping service")
             QCoreApplication.quit()
