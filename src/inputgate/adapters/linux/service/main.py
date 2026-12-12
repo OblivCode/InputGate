@@ -11,6 +11,7 @@ from PySide6.QtDBus import QDBusConnection, QDBusMessage
 
 from . import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME
 from .control import NativeControl
+from ....countdown import Countdown
 from .permissions import requestAuthorization
 
 
@@ -24,6 +25,7 @@ class InputGateService(QObject):
         super().__init__()
         self._bus = bus
         self._control = NativeControl()
+        self._countdown = Countdown()
         self._owner: str | None = None
         self._pending: QDBusMessage | None = None
         self._authorization = None
@@ -69,6 +71,7 @@ class InputGateService(QObject):
 
     def _releaseSession(self) -> None:
         self._owner = None
+        self._countdown.cancel()
         if not self._control.unmuteAll():
             # Process exit also releases kernel file descriptors.
             logger.error("Could not release all grabs; stopping service")
@@ -93,6 +96,15 @@ class InputGateService(QObject):
         if self._owner is not None and not self._callerExists(self._owner):
             self._releaseSession()
             # The system-managed service remains available for another client.
+
+        self._expireCountdown()
+
+    def _expireCountdown(self) -> None:
+        if self._countdown.isActive() and self._countdown.getRemainingTime() == 0:
+            self._countdown.cancel()
+            logger.warning("Mute countdown expired; restoring input")
+            if not self._control.unmuteAll():
+                QCoreApplication.quit()
 
     def _requireOwner(self, message: QDBusMessage) -> bool:
         if self._owner is not None and message.service() == self._owner:
@@ -152,7 +164,12 @@ class InputGateService(QObject):
         if not self._requireOwner(message):
             return False
         try:
-            return self._control.muteDevice(device_id)
+            was_muted = self._control.isMuted(device_id)
+            succeeded = self._control.muteDevice(device_id)
+            if not was_muted and self._control.areAllDevicesMuted():
+                self._countdown.start()
+                logger.info("All devices muted; recovery countdown active")
+            return succeeded
         except OSError as error:
             logger.error("Device discovery failed: %s", error)
             return False
@@ -168,6 +185,24 @@ class InputGateService(QObject):
         if not self._requireOwner(message):
             return False
         return self._control.isMuted(device_id)
+
+    @Slot(QDBusMessage, result=int)
+    def GetCountdown(self, message: QDBusMessage) -> int:
+        if not self._requireOwner(message):
+            return 0
+        self._expireCountdown()
+        return self._countdown.getRemainingTime()
+
+    @Slot(QDBusMessage, result=bool)
+    def CancelCountdown(self, message: QDBusMessage) -> bool:
+        if not self._requireOwner(message):
+            return False
+        self._expireCountdown()
+        if not self._countdown.isActive():
+            return False
+        self._countdown.cancel()
+        logger.info("Recovery countdown cancelled by authorised client")
+        return True
 
     def close(self) -> None:
         """Cancel any pending prompt and release all grabs before exit."""

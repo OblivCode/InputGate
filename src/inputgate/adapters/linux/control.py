@@ -26,6 +26,15 @@ class LinuxControl:
     def isMuted(self, device_id: str) -> bool:
         return self._service._call("IsMuted", device_id) is True
 
+    def getCountdown(self) -> int:
+        result = self._service._call("GetCountdown")
+        if type(result) is not int:
+            raise RuntimeError("Invalid countdown response")
+        return result
+
+    def cancelCountdown(self) -> bool:
+        return self._service._call("CancelCountdown") is True
+
 
 class LinuxService:
     """Connect to the system-managed privileged service."""

@@ -98,3 +98,15 @@ class NativeControl:
             if not self.unmuteDevice(device_id):
                 released = False
         return released
+
+    def areAllDevicesMuted(self) -> bool:
+        """Check the current eligible device registry against retained grabs."""
+        devices = self._discovery.getDevices()
+        if not devices:
+            return False
+
+        for device in devices:
+            if not self.isMuted(device.id):
+                return False
+
+        return True

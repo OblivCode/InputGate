@@ -32,3 +32,9 @@ class Api:
         """Set a device's mute state and return its resulting state."""
 
         return self._manager.setMuted(device_id, mute)
+
+    def getCountdown(self) -> int:
+        return self._manager.getCountdown()
+
+    def cancelCountdown(self) -> bool:
+        return self._manager.cancelCountdown()

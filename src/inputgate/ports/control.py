@@ -15,3 +15,11 @@ class DeviceControl(Protocol):
     def isMuted(self, device_id: str) -> bool:
         """Return whether the adapter retains an active mute for the device."""
         ...
+
+    def getCountdown(self) -> int:
+        """Return remaining recovery seconds, or zero if inactive."""
+        ...
+
+    def cancelCountdown(self) -> bool:
+        """Cancel active recovery, keeping current mute states."""
+        ...

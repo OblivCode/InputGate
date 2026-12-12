@@ -60,3 +60,11 @@ class DeviceManager:
         """Return the current mute state of a device."""
         with self._lock:
             return self._control.isMuted(device_id)
+
+    def getCountdown(self) -> int:
+        with self._lock:
+            return self._control.getCountdown()
+
+    def cancelCountdown(self) -> bool:
+        with self._lock:
+            return self._control.cancelCountdown()

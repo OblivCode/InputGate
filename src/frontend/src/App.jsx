@@ -17,6 +17,8 @@ export function showError(message) {
 
 const api = {
   getDevices: () => window.pywebview.api.getDevices(),
+  getCountdown: () => window.pywebview.api.getCountdown(),
+  cancelCountdown: () => window.pywebview.api.cancelCountdown(),
   refreshDevices: () => window.pywebview.api.refreshDevices(),
   setMuted: (device_id, mute) => window.pywebview.api.setMuted(device_id, mute),
 }
@@ -37,6 +39,8 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [countdown, setCountdown] = useState(0)
+  const [watchCountdown, setWatchCountdown] = useState(false)
   const [theme, setTheme] = useState(getInitialTheme)
   const pending = useRef(false)
 
@@ -63,7 +67,9 @@ function App() {
       if (
         typeof bridge?.getDevices !== 'function' ||
         typeof bridge?.refreshDevices !== 'function' ||
-        typeof bridge?.setMuted !== 'function'
+        typeof bridge?.setMuted !== 'function' ||
+        typeof bridge?.getCountdown !== 'function' ||
+        typeof bridge?.cancelCountdown !== 'function'
       ) return
 
       started = true
@@ -105,6 +111,54 @@ function App() {
       window.removeEventListener('pywebviewready', connect)
     }
   }, [])
+
+  // The service owns the deadline. Poll only while recovery may be active.
+  useEffect(() => {
+    if (!ready || !watchCountdown) return
+    let cancelled = false
+
+    const interval = setInterval(async () => {
+      if (pending.current) return
+      pending.current = true
+      try {
+        const remaining = await api.getCountdown()
+        if (cancelled) return
+        setCountdown(remaining)
+        if (remaining === 0) {
+          const result = await api.getDevices()
+          if (!cancelled) {
+            setDevices(result)
+            setWatchCountdown(false)
+          }
+        }
+      } catch (error) {
+        if (!cancelled) console.warn('Unable to update recovery countdown:', error)
+      } finally {
+        pending.current = false
+      }
+    }, 250)
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [ready, watchCountdown])
+
+  const cancelCountdown = async () => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
+    try {
+      await api.cancelCountdown()
+      setCountdown(await api.getCountdown())
+      setDevices(await api.getDevices())
+    } catch (error) {
+      showError('Unable to cancel countdown: ' + error)
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
 
   const refreshDevices = async () => {
     if (pending.current) return
@@ -150,6 +204,11 @@ function App() {
         return updated_devices
       })
 
+      const remaining = await api.getCountdown()
+      setCountdown(remaining)
+      setWatchCountdown(remaining > 0)
+      if (remaining === 0) setDevices(await api.getDevices())
+
       if (is_muted !== mute) {
         showError('Unable to set the requested mute state for ' + device.name)
       }
@@ -193,6 +252,14 @@ function App() {
       </header>
 
       <main className="app-main">
+        {countdown > 0 && (
+          <section role="status" aria-live="polite">
+            <p>All devices muted. Restoring input in {countdown}s.</p>
+            <button type="button" disabled={busy} onClick={cancelCountdown}>
+              Cancel countdown (keep muted)
+            </button>
+          </section>
+        )}
         {loading && <p className="status-message">Loading devices...</p>}
         {!loading && ready && devices.length === 0 && (
           <p className="status-message">No input devices detected.</p>
