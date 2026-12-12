@@ -48,7 +48,11 @@ class ServiceJournal:
         """Poll the journal without keeping an external follower process alive."""
         try:
             while not self._stop.is_set():
-                self._read()
+                # A slow journal query is transient; keep collecting with the same cursor.
+                try:
+                    self._read()
+                except subprocess.TimeoutExpired:
+                    logger.warning("Service journal query timed out; retrying")
                 self._stop.wait(1)
 
             # CloseSession has completed before stop() is called.
@@ -69,7 +73,7 @@ class ServiceJournal:
 
         result = subprocess.run(
             command, capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=3, check=False
+            errors="replace", timeout=10, check=False
         )
 
         # journalctl can report restricted access even when its exit status is zero.
