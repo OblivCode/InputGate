@@ -10,12 +10,8 @@ logger = logging.getLogger(__name__)
 class LinuxControl:
     """Linux adapter implementing the DeviceControl port via D-Bus."""
 
-    def __init__(self):
-        self._service = LinuxService()
-        self._service.connect()
-
-    def close(self) -> None:
-        self._service.disconnect()
+    def __init__(self, service: "LinuxService"):
+        self._service = service
 
     def muteDevice(self, device_id: str) -> bool:
         return self._service._call("MuteDevice", device_id) is True
@@ -59,6 +55,15 @@ class LinuxService:
             self._journal.start()
             logger.info("Connecting to InputGate system service")
             logger.info("InputGate system service replied: %s", self.ping())
+            # Reject stale service installations before authorising control.
+            from .service import PROTOCOL_VERSION
+            try:
+                version = self._call("GetProtocolVersion")
+            except RuntimeError as error:
+                raise RuntimeError("Reinstall the InputGate service: version check failed.") from error
+            if version != PROTOCOL_VERSION:
+                raise RuntimeError("Reinstall the InputGate service: protocol mismatch.")
+
             if self._call("OpenSession", timeout=120000) is not True:
                 raise RuntimeError("InputGate control authorisation denied.")
             self._authorised = True

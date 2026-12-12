@@ -58,16 +58,16 @@ def _createManager() -> Iterator[DeviceManager]:
     logger.info("Selecting backend for %s", system)
 
     if system == "Linux":
-        from .adapters.linux.discovery import LinuxDiscovery
-        from .adapters.linux.control import LinuxControl
+        from .adapters.linux.control import LinuxControl, LinuxService
+        from .adapters.linux.remote_discovery import RemoteDiscovery
 
-        discovery = LinuxDiscovery()
-        control = LinuxControl()
-
+        # Share the authorised service connection between both adapters.
+        service = LinuxService()
+        service.connect()
         try:
-            yield DeviceManager(discovery, control)
+            yield DeviceManager(RemoteDiscovery(service), LinuxControl(service))
         finally:
-            control.close()
+            service.disconnect()
         return
 
     raise RuntimeError(f"Unsupported operating system: {system}")

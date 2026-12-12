@@ -14,8 +14,8 @@ logger = logging.getLogger(__name__)
 class NativeControl:
     """Resolve device IDs locally and retain exclusive input grabs."""
 
-    def __init__(self):
-        self._discovery = LinuxDiscovery()
+    def __init__(self, discovery: LinuxDiscovery):
+        self._discovery = discovery
         self._active_grabs: dict[str, list[InputDevice]] = {}
 
     def _openNode(self, node: DeviceNode) -> InputDevice:
@@ -46,8 +46,7 @@ class NativeControl:
         if self.isMuted(device_id):
             return True
 
-        # The privileged process maintains its own trusted discovery registry.
-        self._discovery.refreshDevices()
+        # Use the registry validated by the service before this operation.
         device = self._discovery.getNativeDevice(device_id)
         if device is None or not device.nodes:
             logger.warning("No eligible device for %s", device_id)
@@ -99,14 +98,21 @@ class NativeControl:
                 released = False
         return released
 
-    def areAllDevicesMuted(self) -> bool:
-        """Check the current eligible device registry against retained grabs."""
+    def validateMute(self, device_id: str) -> None:
+        """Check that the requested input device still exists and is eligible."""
+        self._discovery.refreshDevices(require_unchanged=True)
+        device = self._discovery.getNativeDevice(device_id)
+        if device is None or not device.nodes:
+            raise ValueError(f"Unknown or ineligible input device: {device_id}")
+
+    def willAllDevicesBeMuted(self, device_id: str) -> bool:
+        """Predict the mute state without changing any grabs."""
         devices = self._discovery.getDevices()
-        if not devices:
-            return False
+        if not devices or self._discovery.getNativeDevice(device_id) is None:
+            raise ValueError("Cannot determine recovery state for an unknown device")
 
+        # Treat the requested device as muted and check every other device.
         for device in devices:
-            if not self.isMuted(device.id):
+            if device.id != device_id and not self.isMuted(device.id):
                 return False
-
         return True
