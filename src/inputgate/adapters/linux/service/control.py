@@ -1,14 +1,19 @@
 """Native input grabs, used only by the privileged Linux service."""
 
 import logging
+import os
 import re
 
 from evdev import InputDevice
 
 from ..discovery import LinuxDiscovery
-from ..models import DeviceNode
+from ..models import DeviceNode, LinuxDevice
 
 logger = logging.getLogger(__name__)
+
+
+class GrabReleaseError(RuntimeError):
+    """A retained grab could not be released safely."""
 
 
 class NativeControl:
@@ -17,6 +22,7 @@ class NativeControl:
     def __init__(self, discovery: LinuxDiscovery):
         self._discovery = discovery
         self._active_grabs: dict[str, list[InputDevice]] = {}
+        self._grabbed_nodes: dict[str, list[DeviceNode]] = {}
 
     def _openNode(self, node: DeviceNode) -> InputDevice:
         """Open a kernel event node and verify its identity before grabbing."""
@@ -54,6 +60,7 @@ class NativeControl:
 
         handles: list[InputDevice] = []
         self._active_grabs[device_id] = handles
+        self._grabbed_nodes[device_id] = list(device.nodes)
 
         try:
             for node in device.nodes:
@@ -61,9 +68,11 @@ class NativeControl:
 
             logger.info("Muted %s (%d nodes)", device.name, len(handles))
             return True
-        except (OSError, ValueError) as error:
-            logger.error("Failed to mute %s: %s", device.name, error)
-            self.unmuteDevice(device_id)
+        except Exception as error:
+            # Roll back every node already grabbed, including unexpected failures.
+            logger.exception("Failed to mute %s", device.name)
+            if not self.unmuteDevice(device_id):
+                raise GrabReleaseError("Could not roll back partial input grab") from error
             return False
 
     def unmuteDevice(self, device_id: str) -> bool:
@@ -74,7 +83,7 @@ class NativeControl:
         for handle in handles[:]:
             try:
                 handle.close()
-            except OSError as error:
+            except Exception as error:
                 logger.error("Failed to close input handle: %s", error)
                 continue
 
@@ -84,6 +93,7 @@ class NativeControl:
             return False
 
         del self._active_grabs[device_id]
+        self._grabbed_nodes.pop(device_id, None)
         logger.info("Unmuted device %s", device_id)
         return True
 
@@ -98,9 +108,46 @@ class NativeControl:
                 released = False
         return released
 
+    def _handleIsCurrent(self, handle: InputDevice) -> bool:
+        """Check that an open descriptor still refers to the current event node."""
+        try:
+            opened = os.fstat(handle.fd)
+            current = os.stat(handle.path)
+            # A replug may reuse an event number but create a different inode.
+            return (opened.st_dev, opened.st_ino, opened.st_rdev) == (
+                current.st_dev, current.st_ino, current.st_rdev
+            )
+        except (OSError, ValueError):
+            return False
+
+    def reconcileGrabs(self, devices: dict[str, LinuxDevice]) -> None:
+        """Release grabs for missing or changed peripherals; never re-grab."""
+        for device_id in list(self._active_grabs):
+            device = devices.get(device_id)
+            handles = self._active_grabs[device_id]
+            nodes = self._grabbed_nodes.get(device_id, [])
+            stale = device is None or set(device.nodes) != set(nodes)
+            if not stale:
+                for handle in handles:
+                    if not self._handleIsCurrent(handle):
+                        stale = True
+                        break
+
+            # Release the entire peripheral if any of its nodes became stale.
+            if stale:
+                logger.info("Releasing stale input grabs for %s", device_id)
+                if not self.unmuteDevice(device_id):
+                    raise GrabReleaseError("Could not release stale input grabs")
+
+    def refreshDevices(self, require_unchanged: bool = False) -> None:
+        # Check current hardware before replacing the authoritative registry.
+        updated = self._discovery.scanDevices()
+        self.reconcileGrabs(updated)
+        self._discovery.updateDevices(updated, require_unchanged)
+
     def validateMute(self, device_id: str) -> None:
         """Check that the requested input device still exists and is eligible."""
-        self._discovery.refreshDevices(require_unchanged=True)
+        self.refreshDevices(require_unchanged=True)
         device = self._discovery.getNativeDevice(device_id)
         if device is None or not device.nodes:
             raise ValueError(f"Unknown or ineligible input device: {device_id}")

@@ -182,18 +182,23 @@ class LinuxDiscovery:
         self._devices: dict[str, LinuxDevice] = {}
         self.refreshDevices()
 
-    def refreshDevices(self, require_unchanged: bool = False) -> None:
-        """Scan Linux and replace the current native device registry."""
-
+    def scanDevices(self) -> dict[str, LinuxDevice]:
+        """Read the current hardware without changing the registry."""
         devices = _groupDeviceNodes(_discoverDeviceNodes())
         filtered_devices = filterDevices(devices)
-        updated = {device.id: device for device in filtered_devices}
-        # Reject changes during a mute preflight; only an explicit refresh updates the list.
+        logger.info("Filtered out %d devices", len(devices) - len(filtered_devices))
+        return {device.id: device for device in filtered_devices}
+
+    def updateDevices(self, updated: dict[str, LinuxDevice], require_unchanged: bool = False) -> None:
+        """Replace the registry, or reject changes during a mute preflight."""
         if require_unchanged and updated != self._devices:
             raise ValueError("Input devices changed. Refresh the device list before muting.")
         self._devices = updated
-        logger.info("Filtered out %d devices", len(devices) - len(filtered_devices))
         logger.info("Discovery registry contains %d devices", len(self._devices))
+
+    def refreshDevices(self) -> None:
+        """Scan Linux and replace the current native device registry."""
+        self.updateDevices(self.scanDevices())
 
     def getNativeDevice(self, device_id: str) -> LinuxDevice | None:
         """Retrieve a native device without rescanning."""

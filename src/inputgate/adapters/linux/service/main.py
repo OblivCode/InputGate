@@ -12,7 +12,7 @@ from PySide6.QtDBus import QDBusConnection, QDBusMessage
 
 from . import SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME, PROTOCOL_VERSION
 from ..discovery import LinuxDiscovery
-from .control import NativeControl
+from .control import NativeControl, GrabReleaseError
 from ....countdown import Countdown
 from .permissions import requestAuthorization
 
@@ -67,8 +67,15 @@ class InputGateService(QObject):
 
         sender = message.service()
         if allowed and self._callerExists(sender):
-            self._owner = sender
-            logger.info("Authorised control session for %s", sender)
+            # Refresh once for each new session, including after a long idle period.
+            try:
+                self._control.refreshDevices()
+                self._owner = sender
+                logger.info("Authorised control session for %s", sender)
+            except Exception:
+                logger.exception("Initial device refresh failed")
+                allowed = False
+                self._releaseSession()
         else:
             allowed = False
             logger.info("Authorisation denied or cancelled for %s", sender)
@@ -81,11 +88,14 @@ class InputGateService(QObject):
     def _releaseSession(self) -> None:
         self._owner = None
         self._cancelCountdown()
-        if not self._control.unmuteAll():
-            # Process exit also releases kernel file descriptors.
-            logger.error("Could not release all grabs; stopping service")
+        try:
+            if not self._control.unmuteAll():
+                raise GrabReleaseError("Could not release all grabs")
+            logger.info("Control session released")
+        except Exception:
+            # Process exit releases kernel descriptors even if cleanup fails.
+            logger.exception("Session cleanup failed; stopping service")
             QCoreApplication.quit()
-        logger.info("Control session released")
 
     def _checkSession(self) -> None:
         if not self._bus.isConnected():
@@ -183,8 +193,13 @@ class InputGateService(QObject):
         if not self._requireOwner(message):
             return False
         try:
-            self._discovery.refreshDevices()
+            self._control.refreshDevices()
             return True
+        except GrabReleaseError:
+            logger.exception("Stale grab cleanup failed; stopping service")
+            self._releaseSession()
+            QCoreApplication.quit()
+            return False
         except (OSError, ValueError) as error:
             logger.error("Device refresh failed: %s", error)
             return False
@@ -253,6 +268,9 @@ class InputGateService(QObject):
             return succeeded
         except Exception as error:
             logger.exception("Mute request failed")
+            if isinstance(error, GrabReleaseError):
+                self._releaseSession()
+                QCoreApplication.quit()
             if armed_here and not self._control.isMuted(device_id):
                 self._cancelCountdown()
             message.setDelayedReply(True)
@@ -265,7 +283,13 @@ class InputGateService(QObject):
     def UnmuteDevice(self, device_id: str, message: QDBusMessage) -> bool:
         if not self._requireOwner(message):
             return False
-        return self._control.unmuteDevice(device_id)
+        if self._control.unmuteDevice(device_id):
+            return True
+        # A failed release must not leave the session holding input indefinitely.
+        logger.error("Unmute failed; stopping service")
+        self._releaseSession()
+        QCoreApplication.quit()
+        return False
 
     @Slot(str, QDBusMessage, result=bool)
     def IsMuted(self, device_id: str, message: QDBusMessage) -> bool:
