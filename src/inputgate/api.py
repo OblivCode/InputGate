@@ -10,14 +10,17 @@ class Api:
     def getDevices(self) -> list[dict]:
         """Return the current devices and their mute states."""
 
-        devices = self._manager.getDevices()
+        return self._serializeDevices(self._manager.getDeviceStates())
+
+    def _serializeDevices(self, states: list) -> list[dict]:
+        """Convert a device-state snapshot into fresh frontend data."""
         result = []
 
-        for device in devices:
+        for device, is_muted in states:
             result.append({
                 "id": device.id,
                 "name": device.name,
-                "is_muted": self._manager.isMuted(device.id)
+                "is_muted": is_muted
             })
 
         return result
@@ -25,8 +28,7 @@ class Api:
     def refreshDevices(self) -> list[dict]:
         """Refresh discovery and return the updated device list."""
 
-        self._manager.refreshDevices()
-        return self.getDevices()
+        return self._serializeDevices(self._manager.getDeviceStates(refresh=True))
 
     def setMuted(self, device_id: str, mute: bool) -> bool:
         """Set a device's mute state and return its resulting state."""

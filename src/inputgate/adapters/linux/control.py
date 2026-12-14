@@ -1,5 +1,6 @@
 """Linux input control and the experimental D-Bus client."""
 
+import json
 import logging
 
 from .journal import ServiceJournal
@@ -21,6 +22,16 @@ class LinuxControl:
 
     def isMuted(self, device_id: str) -> bool:
         return self._service._call("IsMuted", device_id) is True
+
+    def getMutedDevices(self) -> set[str]:
+        """Read the current mute states in one D-Bus request."""
+        response = self._service._call("GetMutedDevices")
+        if not isinstance(response, str):
+            raise RuntimeError("Invalid mute state response")
+        devices = json.loads(response)
+        if not isinstance(devices, list) or not all(isinstance(item, str) for item in devices):
+            raise RuntimeError("Invalid muted device list")
+        return set(devices)
 
     def getCountdown(self) -> int:
         result = self._service._call("GetCountdown")

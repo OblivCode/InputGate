@@ -34,6 +34,21 @@ class DeviceManager:
         with self._lock:
             return self._discovery.getDevices()
 
+    def getDeviceStates(self, refresh: bool = False) -> list[tuple[Device, bool]]:
+        """Read the device registry and current mute states under one lock."""
+        with self._lock:
+            if refresh:
+                self._discovery.refreshDevices()
+
+            devices = self._discovery.getDevices()
+            muted = self._control.getMutedDevices()
+
+            # Mute states are captured together by the control adapter.
+            result = []
+            for device in devices:
+                result.append((device, device.id in muted))
+            return result
+
     def setMuted(self, device_id: str, mute: bool) -> bool:
         """Set the desired mute state and return the resulting state."""
         with self._lock:

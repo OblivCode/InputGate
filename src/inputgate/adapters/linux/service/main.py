@@ -297,6 +297,18 @@ class InputGateService(QObject):
             return False
         return self._control.isMuted(device_id)
 
+    @Slot(QDBusMessage, result=str)
+    def GetMutedDevices(self, message: QDBusMessage) -> str:
+        if not self._requireOwner(message):
+            return ""
+        # Read all mute states in one service event-loop operation.
+        self._expireCountdown()
+        muted = []
+        for device in self._discovery.getDevices():
+            if self._control.isMuted(device.id):
+                muted.append(device.id)
+        return json.dumps(muted)
+
     @Slot(QDBusMessage, result=int)
     def GetCountdown(self, message: QDBusMessage) -> int:
         if not self._requireOwner(message):

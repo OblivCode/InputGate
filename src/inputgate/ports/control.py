@@ -16,6 +16,10 @@ class DeviceControl(Protocol):
         """Return whether the adapter retains an active mute for the device."""
         ...
 
+    def getMutedDevices(self) -> set[str]:
+        """Return a consistent snapshot of muted device IDs."""
+        ...
+
     def getCountdown(self) -> int:
         """Return remaining recovery seconds, or zero if inactive."""
         ...
