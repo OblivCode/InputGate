@@ -3,7 +3,7 @@
 import json
 
 from ...models import Device, DeviceType
-from .control import LinuxService
+from .transport import LinuxService
 
 
 class RemoteDiscovery:
@@ -14,12 +14,12 @@ class RemoteDiscovery:
 
     def refreshDevices(self) -> None:
         # Refresh the authoritative registry through the shared session.
-        if self._service._call("RefreshDevices") is not True:
+        if self._service.call("RefreshDevices") is not True:
             raise RuntimeError("Unable to refresh input devices")
 
     def getDevices(self) -> list[Device]:
         # Convert transport data back into shared device models.
-        response = self._service._call("GetDevices")
+        response = self._service.call("GetDevices")
         if not isinstance(response, str):
             raise RuntimeError("Invalid device discovery response")
 

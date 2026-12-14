@@ -129,7 +129,8 @@ function App() {
 
       try {
         const remaining = await api.getCountdown()
-        const result = remaining === 0 ? await api.getDevices() : null
+        // Recover a missed device snapshot as soon as the connection responds.
+        const result = remaining === 0 || syncFailed ? await api.getDevices() : null
 
         // A newer user action takes precedence over an older poll response.
         if (cancelled || current !== revision.current || pending.current) return
@@ -137,8 +138,8 @@ function App() {
         setSyncFailed(false)
         if (result !== null) {
           setDevices(result)
-          setWatchCountdown(false)
         }
+        if (remaining === 0) setWatchCountdown(false)
       } catch (error) {
         if (!cancelled && current === revision.current && !pending.current) {
           setSyncFailed(true)
@@ -155,7 +156,7 @@ function App() {
       cancelled = true
       clearInterval(interval)
     }
-  }, [ready, watchCountdown])
+  }, [ready, watchCountdown, syncFailed])
 
   // Serialise user actions, but never discard one because of a background read.
   const runAction = async (operation, errorMessage) => {

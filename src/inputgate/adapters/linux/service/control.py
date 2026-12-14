@@ -45,7 +45,11 @@ class NativeControl:
             handle.grab()
             return handle
         except BaseException:
-            handle.close()
+            try:
+                handle.close()
+            except Exception as error:
+                # Even a handle not yet recorded in the registry must be released.
+                raise GrabReleaseError("Could not close a failed input handle") from error
             raise
 
     def muteDevice(self, device_id: str) -> bool:
@@ -73,6 +77,8 @@ class NativeControl:
             logger.exception("Failed to mute %s", device.name)
             if not self.unmuteDevice(device_id):
                 raise GrabReleaseError("Could not roll back partial input grab") from error
+            if isinstance(error, GrabReleaseError):
+                raise
             return False
 
     def unmuteDevice(self, device_id: str) -> bool:

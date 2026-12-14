@@ -58,7 +58,8 @@ def _createManager() -> Iterator[DeviceManager]:
     logger.info("Selecting backend for %s", system)
 
     if system == "Linux":
-        from .adapters.linux.control import LinuxControl, LinuxService
+        from .adapters.linux.control import LinuxControl
+        from .adapters.linux.transport import LinuxService
         from .adapters.linux.remote_discovery import RemoteDiscovery
 
         # Share the authorised service connection between both adapters.

@@ -1,4 +1,5 @@
 from .manager import DeviceManager
+from .models import Device
 
 
 class Api:
@@ -12,7 +13,7 @@ class Api:
 
         return self._serializeDevices(self._manager.getDeviceStates())
 
-    def _serializeDevices(self, states: list) -> list[dict]:
+    def _serializeDevices(self, states: list[tuple[Device, bool]]) -> list[dict]:
         """Convert a device-state snapshot into fresh frontend data."""
         result = []
 
