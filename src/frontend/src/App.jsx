@@ -40,9 +40,12 @@ function App() {
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [countdown, setCountdown] = useState(0)
-  const [watchCountdown, setWatchCountdown] = useState(false)
+  const [watchCountdown, setWatchCountdown] = useState(true)
+  const [syncFailed, setSyncFailed] = useState(false)
   const [theme, setTheme] = useState(getInitialTheme)
   const pending = useRef(false)
+  // Invalidate any background response when a user action starts.
+  const revision = useRef(0)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -112,113 +115,96 @@ function App() {
     }
   }, [])
 
-  // The service owns the deadline. Poll only while recovery may be active.
+  // Read-only polling never owns the user-action lock.
+  // Stop polling once recovery has ended and the device list is synchronised.
   useEffect(() => {
     if (!ready || !watchCountdown) return
     let cancelled = false
+    let polling = false
 
-    const interval = setInterval(async () => {
-      if (pending.current) return
-      pending.current = true
+    const poll = async () => {
+      if (pending.current || polling) return
+      polling = true
+      const current = revision.current
+
       try {
         const remaining = await api.getCountdown()
-        if (cancelled) return
+        const result = remaining === 0 ? await api.getDevices() : null
+
+        // A newer user action takes precedence over an older poll response.
+        if (cancelled || current !== revision.current || pending.current) return
         setCountdown(remaining)
-        if (remaining === 0) {
-          const result = await api.getDevices()
-          if (!cancelled) {
-            setDevices(result)
-            setWatchCountdown(false)
-          }
+        setSyncFailed(false)
+        if (result !== null) {
+          setDevices(result)
+          setWatchCountdown(false)
         }
       } catch (error) {
-        if (!cancelled) console.warn('Unable to update recovery countdown:', error)
+        if (!cancelled && current === revision.current && !pending.current) {
+          setSyncFailed(true)
+          console.warn('Unable to update recovery countdown:', error)
+        }
       } finally {
-        pending.current = false
+        polling = false
       }
-    }, 250)
+    }
 
+    const interval = setInterval(poll, 250)
+    poll()
     return () => {
       cancelled = true
       clearInterval(interval)
     }
   }, [ready, watchCountdown])
 
-  const cancelCountdown = async () => {
+  // Serialise user actions, but never discard one because of a background read.
+  const runAction = async (operation, errorMessage) => {
     if (pending.current) return
     pending.current = true
+    revision.current += 1
     setBusy(true)
+    setWatchCountdown(true)
+
     try {
-      await api.cancelCountdown()
-      setCountdown(await api.getCountdown())
-      setDevices(await api.getDevices())
+      await operation()
     } catch (error) {
-      showError('Unable to cancel countdown: ' + error)
+      showError(errorMessage + error)
     } finally {
-      pending.current = false
-      setBusy(false)
-    }
-  }
-
-  const refreshDevices = async () => {
-    if (pending.current) return
-    pending.current = true
-    setBusy(true)
-
-    try {
-      const result = await api.refreshDevices()
-      setDevices(result)
-    } catch (error) {
-      showError('Failed to refresh devices: ' + error)
-    } finally {
-      pending.current = false
-      setBusy(false)
-    }
-  }
-
-  const handleMute = async (device) => {
-    if (pending.current) return
-    pending.current = true
-    setBusy(true)
-
-    try {
-      const mute = !device.is_muted
-      const is_muted = await api.setMuted(device.id, mute)
-
-      if (typeof is_muted !== 'boolean') {
-        throw new Error('Invalid mute state returned by backend.')
+      // Always reconcile actual state, including after a failed mute request.
+      try {
+        const remaining = await api.getCountdown()
+        const result = await api.getDevices()
+        setCountdown(remaining)
+        setDevices(result)
+        setSyncFailed(false)
+        setWatchCountdown(remaining > 0)
+      } catch (error) {
+        // Keep polling until the authoritative service responds again.
+        setSyncFailed(true)
+        console.warn('Unable to synchronise device states:', error)
+      } finally {
+        pending.current = false
+        setBusy(false)
       }
-
-      // Replace the selected device using the actual state reported by Python.
-      setDevices(previous => {
-        const updated_devices = []
-
-        for (const item of previous) {
-          if (item.id === device.id) {
-            updated_devices.push({ ...item, is_muted: is_muted })
-          } else {
-            updated_devices.push(item)
-          }
-        }
-
-        return updated_devices
-      })
-
-      const remaining = await api.getCountdown()
-      setCountdown(remaining)
-      setWatchCountdown(remaining > 0)
-      if (remaining === 0) setDevices(await api.getDevices())
-
-      if (is_muted !== mute) {
-        showError('Unable to set the requested mute state for ' + device.name)
-      }
-    } catch (error) {
-      showError('Failed to set mute state: ' + error)
-    } finally {
-      pending.current = false
-      setBusy(false)
     }
   }
+
+  const cancelCountdown = () => runAction(async () => {
+    // False means recovery already ended; synchronise the resulting state.
+    await api.cancelCountdown()
+  }, 'Unable to cancel countdown: ')
+
+  const refreshDevices = () => runAction(async () => {
+    setDevices(await api.refreshDevices())
+  }, 'Failed to refresh devices: ')
+
+  const handleMute = (device) => runAction(async () => {
+    const mute = !device.is_muted
+    const is_muted = await api.setMuted(device.id, mute)
+    if (typeof is_muted !== 'boolean' || is_muted !== mute) {
+      throw new Error('Unable to set the requested mute state for ' + device.name)
+    }
+  }, 'Failed to set mute state: ')
 
   let muted_count = 0
   for (const device of devices) {
@@ -252,9 +238,12 @@ function App() {
       </header>
 
       <main className="app-main">
-        {countdown > 0 && (
+        {syncFailed && (
+          <p role="status" className="status-message">Device status unavailable. Retrying connection...</p>
+        )}
+        {!syncFailed && countdown > 0 && (
           <section role="status" aria-live="polite">
-            <p>All devices muted. Restoring input in {countdown}s.</p>
+            <p>Restoring input in {countdown}s.</p>
             <button type="button" disabled={busy} onClick={cancelCountdown}>
               Cancel countdown (keep muted)
             </button>

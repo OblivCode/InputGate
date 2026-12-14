@@ -41,8 +41,12 @@ class ServiceJournal:
             return
 
         self._stop.set()
-        self._thread.join()
-        self._thread = None
+        # Logging is optional; never hold up application exit indefinitely.
+        self._thread.join(timeout=2)
+        if self._thread.is_alive():
+            logger.warning("Service journal worker still finishing during shutdown")
+        else:
+            self._thread = None
 
     def _collect(self) -> None:
         """Poll the journal without keeping an external follower process alive."""
